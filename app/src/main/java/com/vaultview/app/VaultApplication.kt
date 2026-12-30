@@ -28,7 +28,8 @@ class VaultApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient(Vimm.client)
-        .crossfade(180)
+        .crossfade(90)
+        .allowRgb565(true) // box art has no transparency; half the memory
         .respectCacheHeaders(false)
         .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.30).build() }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("art")).maxSizeBytes(1536L * 1024 * 1024).build() }

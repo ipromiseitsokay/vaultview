@@ -1,64 +1,46 @@
 package com.vaultview.app.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.vaultview.app.data.DownloadItem
+import com.vaultview.app.Controls
+import com.vaultview.app.Sfx
+import com.vaultview.app.data.Catalog
+import com.vaultview.app.data.DownloadGuard
 import com.vaultview.app.data.DownloadRequest
 import com.vaultview.app.data.DownloadState
 import com.vaultview.app.data.Downloads
+import com.vaultview.app.data.Favorites
+import com.vaultview.app.data.Frontends
 import com.vaultview.app.data.Game
 import com.vaultview.app.data.Settings
 import com.vaultview.app.data.Systems
@@ -145,7 +127,6 @@ private fun parseInfo(json: String): Phase = try {
     }
 } catch (e: Exception) { Phase.Problem("Couldn't read the game page.") }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onShowDownloads: () -> Unit) {
     val context = LocalContext.current
@@ -159,8 +140,8 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
     var pending by remember { mutableStateOf<DownloadRequest?>(null) }
     var askFolder by remember { mutableStateOf(false) }
     val ua = WebHost.userAgent
-    val active = Downloads.items.count { it.active }
     val mine = Downloads.items.firstOrNull { it.gameId == id }
+    val known = remember(id, Catalog.built) { sys?.let { s -> Catalog.systemNow(s.code)?.games?.firstOrNull { it.id == id } } }
     val downloadFocus = remember { FocusRequester() }
 
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -179,11 +160,14 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
     }
     fun readPage(view: WebView) = view.evaluateJavascript(READ_JS) { raw ->
         val json = runCatching { JSONObject("{\"v\":$raw}").getString("v") }.getOrNull() ?: return@evaluateJavascript
-        val p = parseInfo(json)
+        val p = parseInfo(json).let { p ->
+            // A download button that points away from vimm.net is refused before it can be pressed.
+            if (p !is Phase.Ready) p else try { DownloadGuard.checkUrl(p.info.action); p } catch (e: Exception) { Phase.Problem(e.message ?: "Blocked") }
+        }
         when {
             p is Phase.Ready -> {
                 phase = p
-                com.vaultview.app.data.Frontends.rememberFacts(context, id, p.info.facts)
+                Frontends.rememberFacts(context, id, p.info.facts)
                 showPage = false
                 checkWaiting = false
                 version = version ?: p.info.fields.firstOrNull { it.first == "mediaId" }?.second
@@ -192,6 +176,12 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
             phase is Phase.Ready -> Unit
             else -> phase = p
         }
+    }
+    fun build(info: PageInfo): DownloadRequest {
+        val first = info.fields.firstOrNull { it.first == "mediaId" }?.second
+        val fields = info.fields.map { if (it.first == "mediaId" && version != null) it.first to version!! else it }
+        // The page prints the size of the version it opened on; it says nothing about the others.
+        return DownloadRequest(info.action, info.method, fields, pageUrl, ua, info.size.takeIf { version == null || version == first })
     }
     fun reload() { phase = Phase.Loading; WebHost.reload() }
 
@@ -218,6 +208,10 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
                 onRequest(DownloadRequest(url, "GET", emptyList(), pageUrl, userAgent ?: WebHost.userAgent))
             }
             override fun onExternalLink(url: String) = openOnSite(context, url)
+            override fun onBlocked(host: String) {
+                showPage = false
+                phase = Phase.Problem("This page tried to send you to $host, which isn't vimm.net. That isn't normal, so VaultView stopped it. Nothing was downloaded.")
+            }
         }
     }
     DisposableEffect(listener) {
@@ -227,261 +221,127 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
     SideEffect { WebHost.showing = showPage }
 
     // Second screen: this game's main button.
-    val deckGame = Game(id, title, sys?.name ?: system)
+    val deckGame = known ?: Game(id, title, sys?.name ?: system)
     SideEffect {
         val p = phase
         Deck.page = when {
-            mine?.active == true -> DeckGame(deckGame, "Downloading ${(mine.progress * 100).toInt()}%", null, onShowDownloads)
+            mine?.active == true -> DeckGame(deckGame, "Downloading ${(mine.progress * 100).toInt()}%", null, action = onShowDownloads)
             p is Phase.Ready -> DeckGame(deckGame, if (mine?.state == DownloadState.DONE) "Download again" else "Download", p.info.size) {
-                val fields = p.info.fields.map { if (it.first == "mediaId" && version != null) it.first to version!! else it }
-                request(DownloadRequest(p.info.action, p.info.method, fields, pageUrl, ua))
+                request(build(p.info))
             }
             p is Phase.NeedsCheck || checkWaiting -> DeckGame(deckGame, "Do the check", "vimm.net wants a quick tap up top") { showPage = true }
-            p is Phase.Problem -> DeckGame(deckGame, "Not available", p.message, null)
-            else -> DeckGame(deckGame, "Getting download info…", null, null)
+            p is Phase.Problem -> DeckGame(deckGame, "Not available", p.message, action = null)
+            else -> DeckGame(deckGame, "Getting download info…", null, action = null)
         }
     }
     DisposableEffect(id) { onDispose { Deck.page = null } }
 
     // Transparent while the real page is showing, so it can be seen behind this screen.
-    Box(Modifier.fillMaxSize().background(if (showPage) Color.Transparent else Bg)) {
-        AnimatedVisibility(visible = !showPage, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-            Box(Modifier.fillMaxSize().background(Bg)) {
-                GameDetails(
-                    id, title, sys?.name ?: system, phase, version, wide, downloadFocus, mine, checkWaiting,
-                    onVersion = { version = it },
-                    onDownload = { info ->
-                        val fields = info.fields.map { if (it.first == "mediaId" && version != null) it.first to version!! else it }
-                        request(DownloadRequest(info.action, info.method, fields, pageUrl, ua))
-                    },
-                    onShowPage = { showPage = true },
-                    onShowDownloads = onShowDownloads,
-                    onRetry = { reload() },
-                )
-            }
+    Column(Modifier.fillMaxSize().background(if (showPage) Color.Transparent else Bg)) {
+        Row(Modifier.fillMaxWidth().height(56.dp).background(Bg).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconPlate(BackIcon, "Back", { if (showPage && phase is Phase.Ready) showPage = false else onBack() })
+            Text(if (showPage) (if (phase is Phase.Ready) "vimm.net" else "Tick the box to show you're human") else sys?.name ?: system ?: "",
+                color = Muted, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 1)
+            IconPlate(Icons.Filled.Refresh, "Reload", { reload() })
         }
-
-        // Top bar, always on top.
-        Row(
-            Modifier.fillMaxWidth().height(64.dp).background(Bg).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { if (showPage && phase is Phase.Ready) showPage = false else onBack() }, modifier = Modifier.focusRing(androidx.compose.foundation.shape.CircleShape)) { Icon(Icons.Filled.ArrowBack, "Back") }
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (showPage) Text(
-                    if (phase is Phase.Ready) "vimm.net page" else "Tick the box to prove you're human",
-                    color = Muted, style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            IconButton(onClick = { reload() }) { Icon(Icons.Filled.Refresh, "Reload") }
-            IconButton(onClick = { openOnSite(context, pageUrl) }) { Icon(Icons.Filled.Share, "Open in browser") }
-            BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
-                IconButton(onClick = onShowDownloads) { Icon(DownloadIcon, "Downloads") }
-            }
-        }
-    }
-
-    LaunchedEffect(phase is Phase.Ready, checkWaiting) {
-        if ((phase is Phase.Ready || checkWaiting) && com.vaultview.app.Controls.usingController)
-            runCatching { kotlinx.coroutines.delay(300); downloadFocus.requestFocus() }
-    }
-
-    if (askFolder) {
-        AlertDialog(
-            onDismissRequest = { askFolder = false; pending = null },
-            title = { Text("Where should games go?") },
-            text = {
-                Text("Pick a folder once, for example a “ROMs” folder on your SD card. " +
-                    (if (Settings.systemFolders) "Games are sorted into system folders like snes and psx" else "Games are saved there") +
-                    (if (Settings.autoExtract) " and unzipped automatically." else "."))
-            },
-            confirmButton = { Button(onClick = { askFolder = false; pickFolder.launchSafely(context) }) { Text("Choose folder") } },
-            dismissButton = { TextButton(onClick = { askFolder = false; pending = null }) { Text("Cancel") } },
-        )
-    }
-
-}
-
-@Composable
-private fun GameDetails(
-    id: Int, title: String, system: String?, phase: Phase, version: String?, wide: Boolean, downloadFocus: FocusRequester,
-    mine: DownloadItem?, checkWaiting: Boolean,
-    onVersion: (String) -> Unit, onDownload: (PageInfo) -> Unit, onShowPage: () -> Unit, onShowDownloads: () -> Unit, onRetry: () -> Unit,
-) {
-    // Entrance: art slides in, text rises, after the screen transition settles.
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-
-    Box(Modifier.fillMaxSize()) {
-        AsyncImage(
-            model = Vimm.boxArt(id), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize().blur(40.dp), alpha = 0.28f,
-        )
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Bg.copy(alpha = 0.2f), Bg.copy(alpha = 0.85f), Bg))))
-
-        val body: @Composable ColumnScope.() -> Unit = {
-            Text(title, style = if (wide) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black)
-            system?.let { Text(it, color = Accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 2.dp)) }
-            Spacer(Modifier.height(18.dp))
-            AnimatedContent(
-                targetState = phase,
-                contentKey = { it::class },
-                transitionSpec = { (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 6 }) togetherWith fadeOut(tween(150)) },
-                label = "phase",
-            ) { p ->
-                Column {
-                    when (p) {
-                        Phase.Loading, Phase.NeedsCheck -> if (checkWaiting) {
-                            Text("vimm.net wants a quick human check before it shows the download.", color = Muted)
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = onShowPage,
-                                modifier = Modifier.height(52.dp).focusRing(RoundedCornerShape(16.dp), 1.03f).focusRequester(downloadFocus),
-                                shape = RoundedCornerShape(16.dp),
-                            ) { Text("Do the check", fontWeight = FontWeight.Bold) }
-                        } else LoadingButton()
-                        is Phase.Problem -> {
-                            Text(p.message, color = Muted)
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(onClick = onRetry) { Text("Try again") }
-                                OutlinedButton(onClick = onShowPage) { Text("Show vimm.net page") }
+        if (!showPage) {
+            val p = phase
+            val shape = sys?.boxShape ?: 0.72f
+            var hasShot by remember(id) { mutableStateOf(true) }
+            val body: @Composable ColumnScope.() -> Unit = {
+                Text(title, style = MaterialTheme.typography.headlineLarge)
+                val line = listOfNotNull(known?.regions?.joinToString(", ")?.ifBlank { null }, known?.rating?.let { "rated $it" }, known?.tags?.joinToString(", ")?.ifBlank { null })
+                if (line.isNotEmpty()) Text(line.joinToString("   "), color = Muted, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
+                Spacer(Modifier.height(16.dp))
+                if (p is Phase.Ready && p.info.versions.size > 1) { VersionPicker(p.info.versions, version) { version = it }; Spacer(Modifier.height(8.dp)) }
+                val saved = Favorites.contains(id)
+                Column(Modifier.widthIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val m = Modifier.fillMaxWidth().focusRequester(downloadFocus)
+                    // One button that changes its words, so the highlight stays on it from press to done.
+                    val busy = mine?.takeIf { it.active }
+                    val ready = p as? Phase.Ready
+                    MainButton(
+                        when {
+                            busy?.state == DownloadState.QUEUED -> "Waiting"
+                            busy?.state == DownloadState.EXTRACTING -> "Unpacking"
+                            busy != null -> "Downloading"
+                            p is Phase.Problem -> "Try again"
+                            ready == null && checkWaiting -> "Do the check"
+                            ready != null && mine?.state == DownloadState.DONE -> "Download again"
+                            else -> "Download"
+                        },
+                        {
+                            when {
+                                busy != null -> onShowDownloads()
+                                ready != null -> { Sfx.tap(Sfx.Cue.SELECT); request(build(ready.info)) }
+                                p is Phase.Problem -> reload()
+                                checkWaiting -> showPage = true
                             }
-                        }
-                        is Phase.Ready -> ReadyBlock(p.info, version, mine, downloadFocus, onVersion, onDownload, onShowPage, onShowDownloads)
-                    }
-                }
-            }
-        }
-
-        val artEnter = fadeIn(tween(400)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) { -it / 5 }
-        val textEnter = fadeIn(tween(400, delayMillis = 80)) + slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)) { it / 8 }
-        val shotEnter = fadeIn(tween(500, delayMillis = 160)) + slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)) { it / 5 }
-
-        if (wide) {
-            Row(Modifier.fillMaxSize().padding(top = 64.dp).padding(24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                AnimatedVisibility(shown, enter = artEnter) {
-                    CoverArt(id, title, Modifier.fillMaxHeight().aspectRatio(0.75f).clip(RoundedCornerShape(18.dp)), system)
-                }
-                AnimatedVisibility(shown, enter = textEnter, modifier = Modifier.weight(1.25f)) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) { body() }
-                }
-                AnimatedVisibility(shown, enter = shotEnter, modifier = Modifier.weight(0.75f)) {
-                    AsyncImage(
-                        model = Vimm.screenshot(id), contentDescription = "Screenshot", contentScale = ContentScale.Fit,
-                        modifier = Modifier.aspectRatio(4f / 3f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                        }, m, if (busy == null && ready == null && (p is Phase.Problem || checkWaiting)) null else DownloadIcon,
+                        when {
+                            busy != null -> "${(busy.progress * 100).toInt()}%"
+                            ready != null -> ready.info.size
+                            p is Phase.Problem -> null
+                            checkWaiting -> "vimm.net wants to know you're human"
+                            else -> "asking vimm.net…"
+                        },
+                        enabled = busy != null || ready != null || p is Phase.Problem || checkWaiting, progress = busy?.progress,
                     )
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().padding(top = 64.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
-                AnimatedVisibility(shown, enter = artEnter) {
-                    Row {
-                        CoverArt(id, title, Modifier.width(130.dp).aspectRatio(0.75f).clip(RoundedCornerShape(14.dp)), system)
-                        Spacer(Modifier.width(16.dp))
-                        AsyncImage(
-                            model = Vimm.screenshot(id), contentDescription = "Screenshot", contentScale = ContentScale.Fit,
-                            modifier = Modifier.weight(1f).aspectRatio(4f / 3f).clip(RoundedCornerShape(14.dp)).background(Color.Black),
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToolButton(if (saved) "Saved" else "Save", { Favorites.toggle(known ?: Game(id, title, sys?.name ?: system)) }, icon = if (saved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder)
+                    ToolButton("vimm.net page", { showPage = true }, icon = GlobeIcon)
                     }
                 }
-                Spacer(Modifier.height(18.dp))
-                AnimatedVisibility(shown, enter = textEnter) { Column { body() } }
-            }
-        }
-    }
-}
-
-/** Placeholder the same size as the Download button, with a moving shine. */
-@Composable
-private fun LoadingButton() {
-    Box(Modifier.width(240.dp).height(60.dp).clip(RoundedCornerShape(16.dp)).shimmer())
-    Text("Getting download info from vimm.net…", color = Muted, style = MaterialTheme.typography.labelSmall,
-        modifier = Modifier.padding(top = 8.dp))
-}
-
-@Composable
-private fun ReadyBlock(
-    info: PageInfo, version: String?, mine: DownloadItem?, downloadFocus: FocusRequester,
-    onVersion: (String) -> Unit, onDownload: (PageInfo) -> Unit, onShowPage: () -> Unit, onShowDownloads: () -> Unit,
-) {
-    if (info.versions.size > 1) {
-        VersionPicker(info.versions, version, onVersion)
-        Spacer(Modifier.height(12.dp))
-    }
-    val shape = RoundedCornerShape(16.dp)
-    val busy = mine?.active == true
-    val progress by animateFloatAsState(mine?.progress ?: 0f, tween(400), label = "dl")
-    Box(Modifier.focusRing(shape, 1.03f).clip(shape)) {
-        Button(
-            onClick = { if (busy) onShowDownloads() else { com.vaultview.app.Sfx.tap(com.vaultview.app.Sfx.Cue.SELECT); onDownload(info) } },
-            modifier = Modifier.widthIn(min = 240.dp).height(60.dp).focusRequester(downloadFocus),
-            contentPadding = PaddingValues(horizontal = 28.dp),
-            shape = shape,
-            colors = if (busy) ButtonDefaults.buttonColors(containerColor = PanelHi, contentColor = Color.White) else ButtonDefaults.buttonColors(),
-        ) {
-            Icon(DownloadIcon, null)
-            Spacer(Modifier.width(12.dp))
-            val (label, sub) = when {
-                mine?.state == DownloadState.QUEUED -> "Waiting…" to null
-                mine?.state == DownloadState.DOWNLOADING -> "Downloading" to "${(mine.progress * 100).toInt()}%"
-                mine?.state == DownloadState.EXTRACTING -> "Unzipping" to "${(mine.progress * 100).toInt()}%"
-                mine?.state == DownloadState.DONE -> "Downloaded ✓" to "Tap to get it again"
-                else -> "Download" to info.size
-            }
-            Column {
-                Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-            }
-        }
-        if (busy) {
-            // Progress fills the button from the left.
-            Box(Modifier.matchParentSize()) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Accent.copy(alpha = 0.35f)))
-            }
-        }
-    }
-    val note = when (mine?.state) {
-        DownloadState.FAILED -> "Last try failed: ${mine.message}"
-        DownloadState.DONE -> "Saved to ${mine.savedTo}"
-        else -> listOfNotNull(
-            Settings.folderLabel()?.let { "Saves to $it" } ?: "You'll pick a download folder first",
-            if (Settings.autoExtract) "unzips automatically" else null,
-        ).joinToString(" · ")
-    }
-    Text(note, color = if (mine?.state == DownloadState.FAILED) Color(0xFFFF8A8A) else Muted,
-        style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
-    if (info.facts.isNotEmpty()) {
-        Spacer(Modifier.height(18.dp))
-        Surface(color = Panel.copy(alpha = 0.85f), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(14.dp).widthIn(min = 260.dp)) {
-                info.facts.forEach { (k, v) ->
-                    Row(Modifier.padding(vertical = 3.dp)) {
-                        Text(k, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(96.dp))
-                        Text(v, style = MaterialTheme.typography.bodySmall)
-                    }
+                val note = when {
+                    p is Phase.Problem && mine?.active != true -> p.message
+                    mine?.state == DownloadState.FAILED -> mine.message ?: "The last try failed."
+                    mine?.state == DownloadState.DONE -> listOfNotNull("Saved to ${mine.savedTo}.", mine.check?.let { "$it." }).joinToString(" ")
+                    else -> Settings.folderLabel()?.let { "Goes to $it." } ?: "You'll choose a folder first."
+                }
+                Text(note, color = if (p is Phase.Problem || mine?.state == DownloadState.FAILED) Bad else Muted, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 8.dp).widthIn(max = 460.dp))
+                if (p is Phase.Ready && p.info.facts.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    p.info.facts.forEach { (k, v) -> Fact(k, v) }
                 }
             }
+            if (wide) Row(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                Column(Modifier.weight(if (shape > 1.2f) 0.95f else 0.72f)) {
+                    CoverArt(id, title, Modifier.fillMaxWidth().aspectRatio(shape, matchHeightConstraintsFirst = shape < 0.8f).clip(CoverCorner), sys?.code ?: system, known?.regions.orEmpty(), align = Alignment.TopStart)
+                }
+                Column(Modifier.weight(1.4f).fillMaxHeight().verticalScroll(rememberScrollState())) { body() }
+                if (hasShot) AsyncImage(Vimm.screenshot(id), "Screenshot", Modifier.weight(0.9f).aspectRatio(4f / 3f), contentScale = ContentScale.Fit, alignment = Alignment.TopStart, onError = { hasShot = false })
+            } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CoverArt(id, title, Modifier.weight(shape).aspectRatio(shape), sys?.code ?: system, known?.regions.orEmpty())
+                    if (hasShot) AsyncImage(Vimm.screenshot(id), "Screenshot", Modifier.weight(1.33f).aspectRatio(4f / 3f), contentScale = ContentScale.Fit, onError = { hasShot = false })
+                }
+                Spacer(Modifier.height(16.dp)); body()
+            }
         }
     }
-    Spacer(Modifier.height(12.dp))
-    TextButton(onClick = onShowPage) { Text("Show vimm.net page") }
+
+    DisposableEffect(Unit) { Nav.starts += downloadFocus; onDispose { Nav.starts -= downloadFocus } }
+    LaunchedEffect(phase::class, checkWaiting) {
+        if ((phase !is Phase.Loading || checkWaiting) && Controls.usingController)
+            runCatching { kotlinx.coroutines.delay(150); Nav.exactly { downloadFocus.requestFocus() } }
+    }
+
+    if (askFolder) SidePanel({ askFolder = false; pending = null }, "Where should games go?") {
+        Text("Pick a folder once, like a ROMs folder on your SD card. " +
+            (if (Settings.systemFolders) "Games are sorted into system folders such as snes and psx" else "Games are saved there") +
+            (if (Settings.autoExtract) ", already unzipped." else "."), style = MaterialTheme.typography.bodyLarge)
+        MainButton("Choose folder", { askFolder = false; pickFolder.launchSafely(context) }, Modifier.padding(top = 18.dp).initialFocus())
+    }
 }
 
 @Composable
 private fun VersionPicker(versions: List<Pair<String, String>>, selected: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        FilledTonalButton(onClick = { open = true }) {
-            Text("Version " + (versions.firstOrNull { it.first == selected }?.second ?: versions.first().second))
-            Icon(Icons.Filled.ArrowDropDown, null)
-        }
+        ToolButton("Version " + (versions.firstOrNull { it.first == selected }?.second ?: versions.first().second), { open = true }, trailing = Icons.Filled.ArrowDropDown)
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            versions.forEach { (mediaId, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { onPick(mediaId); open = false })
-            }
+            versions.forEach { (mediaId, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { onPick(mediaId); open = false }) }
         }
     }
 }

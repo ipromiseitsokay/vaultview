@@ -104,7 +104,8 @@ object Catalog {
     /** Once a day: if the catalog on GitHub is newer than ours, download it. */
     private suspend fun refresh(context: Context) = runCatching {
         val prefs = context.getSharedPreferences("catalog", Context.MODE_PRIVATE)
-        if (System.currentTimeMillis() - prefs.getLong("checked", 0) < 24 * 3600 * 1000L) return@runCatching
+        val behind = Systems.all.any { it.code !in systems } // an app update added a system the saved list lacks
+        if (!behind && System.currentTimeMillis() - prefs.getLong("checked", 0) < 24 * 3600 * 1000L) return@runCatching
         val http = OkHttpClient()
         val rel = http.newCall(Request.Builder().url(REPO_ASSET).header("Accept", "application/vnd.github+json").build())
             .execute().use { if (it.isSuccessful) JSONObject(it.body!!.string()) else null } ?: return@runCatching

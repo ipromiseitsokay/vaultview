@@ -33,7 +33,14 @@ object NativeExtractor {
     ): List<String> {
         val written = mutableListOf<String>()
         RandomAccessFile(archive, "r").use { raf ->
-            val inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(raf))
+            // Name the format ourselves. Letting the library guess would let a hostile file pick one of its
+            // many rarely used (and less safe) formats.
+            val format = when (DownloadGuard.archiveKind(archive)) {
+                DownloadGuard.Kind.ZIP -> net.sf.sevenzipjbinding.ArchiveFormat.ZIP
+                DownloadGuard.Kind.SEVEN_ZIP -> net.sf.sevenzipjbinding.ArchiveFormat.SEVEN_ZIP
+                else -> throw IOException("This isn't a .zip or .7z archive")
+            }
+            val inArchive = SevenZip.openInArchive(format, RandomAccessFileInStream(raf))
             try {
                 val count = inArchive.numberOfItems
                 val paths = arrayOfNulls<String>(count)
@@ -41,6 +48,7 @@ object NativeExtractor {
                     val folder = inArchive.getProperty(i, PropID.IS_FOLDER) as? Boolean ?: false
                     if (!folder) paths[i] = Extractor.safePath(inArchive.getProperty(i, PropID.PATH) as? String ?: "")
                 }
+                DownloadGuard.checkEntries(paths.filterNotNull())
                 val wanted = (0 until count).filter { paths[it] != null }.toIntArray()
 
                 var current: OutputStream? = null
@@ -73,7 +81,7 @@ object NativeExtractor {
                     }
 
                     override fun setOperationResult(result: ExtractOperationResult) {
-                        closeCurrent()
+                        try { closeCurrent() } catch (e: IOException) { failure = e; throw SevenZipException(e.message) }
                         if (result != ExtractOperationResult.OK) throw SevenZipException("Archive is damaged ($result)")
                     }
                 }

@@ -3,7 +3,6 @@ package com.vaultview.app.ui
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -29,13 +28,13 @@ fun TapField(value: String, onChange: (String) -> Unit, label: String, secret: B
     var focusedAt by remember { mutableStateOf(0L) }
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = Corner
     if (!editing) {
         Column(
             modifier.fillMaxWidth()
                 .onFocusChanged { if (it.isFocused) focusedAt = android.os.SystemClock.uptimeMillis() }
-                .focusRing(shape, 1.01f).clip(shape)
-                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                .focusRing().clip(shape)
+                .border(1.dp, Line, shape)
                 .clickable { if (android.os.SystemClock.uptimeMillis() - focusedAt > 450) { hadFocus = false; editing = true } }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {

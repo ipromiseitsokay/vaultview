@@ -46,7 +46,7 @@ object Library {
             "gc" to "GameCube", "gamecube" to "GameCube", "ngc" to "GameCube", "wii" to "Wii", "wiiu" to "WiiU",
             "nes" to "NES", "famicom" to "NES", "fc" to "NES", "snes" to "SNES", "sfc" to "SNES", "superfamicom" to "SNES",
             "n64" to "N64", "gb" to "GB", "gbc" to "GBC", "gba" to "GBA", "nds" to "DS", "ds" to "DS",
-            "n3ds" to "3DS", "3ds" to "3DS", "virtualboy" to "VB", "vb" to "VB",
+            "n3ds" to "3DS", "3do" to "3DO", "3ds" to "3DS", "virtualboy" to "VB", "vb" to "VB",
             "xbox" to "Xbox", "xbox360" to "Xbox360",
             "atari2600" to "Atari2600", "atari5200" to "Atari5200", "atari7800" to "Atari7800",
             "atarijaguar" to "Jaguar", "jaguar" to "Jaguar", "atarijaguarcd" to "JaguarCD", "atarilynx" to "Lynx", "lynx" to "Lynx",

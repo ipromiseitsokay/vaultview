@@ -1,23 +1,15 @@
 package com.vaultview.app.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vaultview.app.Sfx
@@ -31,7 +23,6 @@ import com.vaultview.app.data.Vimm
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.random.Random
 
 /** One result from the roller: something to download, or something already on the device. */
 private sealed interface Pick {
@@ -47,7 +38,7 @@ private sealed interface Pick {
 }
 
 /** "Surprise me": spins through box art and lands on a random game, from the Vault or your Library. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RandomSheet(onDismiss: () -> Unit, onGame: (Game) -> Unit, onOwned: (LibraryGame) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -61,7 +52,6 @@ fun RandomSheet(onDismiss: () -> Unit, onGame: (Game) -> Unit, onOwned: (Library
     var result by remember { mutableStateOf<Pick?>(null) }
     var rolling by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val land = remember { Animatable(1f) }
     val rollFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val takeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 
@@ -117,114 +107,47 @@ fun RandomSheet(onDismiss: () -> Unit, onGame: (Game) -> Unit, onOwned: (Library
                 frame = null
             } else {
                 frame = p; result = p
-                land.snapTo(1.18f)
                 Sfx.play(Sfx.Cue.SUCCESS)
-                land.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
             }
             rolling = false
             if (result != null && com.vaultview.app.Controls.usingController) runCatching { delay(120); takeFocus.requestFocus() }
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Panel,
-        sheetMaxWidth = if (wide) 1100.dp else BottomSheetDefaults.SheetMaxWidth,
-    ) {
-        val content: @Composable (Modifier) -> Unit = { m ->
-            Column(m) {
-                Text("Surprise me", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-                Text("Pick where to look, then roll.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(12.dp))
-                SingleChoiceSegmentedButtonRow {
-                    SegmentedButton(!fromLibrary, { fromLibrary = false }, SegmentedButtonDefaults.itemShape(0, 2),
-                        Modifier.focusRing(RoundedCornerShape(50), 1.04f)) { Text("The Vault") }
-                    SegmentedButton(fromLibrary, { fromLibrary = true }, SegmentedButtonDefaults.itemShape(1, 2),
-                        Modifier.focusRing(RoundedCornerShape(50), 1.04f)) { Text("My Library") }
+    SidePanel(onDismiss, "Surprise me", if (wide) 680.dp else 560.dp) {
+        val f = frame
+        val r = result
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Box(Modifier.size(196.dp).background(Bg), contentAlignment = Alignment.Center) {
+                if (f != null) CoverArt(f.id, f.title, Modifier.fillMaxSize().padding(10.dp), f.system, f.regions, f.exact, Alignment.Center)
+                else Icon(DiceIcon, null, Modifier.size(56.dp), tint = Line)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(if (f == null) "Not sure what to play?" else f.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, minLines = 2)
+                Text(if (f == null) "Pick where to look, then roll." else f.system?.let { Systems.find(it)?.name ?: it } ?: "", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (r != null && !rolling) MainButton(if (r is Pick.Owned) "Play it" else "See the game", {
+                        onDismiss()
+                        when (r) { is Pick.Vault -> onGame(r.g); is Pick.Owned -> onOwned(r.g) }
+                    }, Modifier.weight(1f).focusRequester(takeFocus))
+                    if (r == null) MainButton(if (rolling) "Rolling" else "Roll", { roll() }, Modifier.weight(1f).focusRequester(rollFocus), DiceIcon)
+                    else ToolButton("Again", { roll() }, icon = DiceIcon, height = 54.dp)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("MANUFACTURERS", color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(Brand.entries) { b ->
-                        FilterChip(
-                            selected = b in brands, onClick = { brands = if (b in brands) brands - b else brands + b },
-                            label = { Text(b.label) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp), 1.06f),
-                        )
-                    }
-                }
-                Text("SYSTEMS", color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                val shownSystems = Systems.all.filter { brands.isEmpty() || it.brand in brands }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(shownSystems, key = { it.code }) { s ->
-                        FilterChip(
-                            selected = s.code in systems, onClick = { systems = if (s.code in systems) systems - s.code else systems + s.code },
-                            label = { Text(s.name) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp), 1.06f),
-                        )
-                    }
-                }
-                if (!fromLibrary) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    Text("Top rated only", modifier = Modifier.weight(1f))
-                    Switch(topOnly, { topOnly = it }, Modifier.focusRing(RoundedCornerShape(50), 1.04f))
-                }
+                problem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             }
         }
-        val rollButton: @Composable () -> Unit = {
-            val label = if (result == null) "Roll" else "Roll again"
-            val mod = Modifier.fillMaxWidth().height(if (result == null) 52.dp else 44.dp).focusRing(RoundedCornerShape(12.dp), 1.02f).focusRequester(rollFocus)
-            if (result == null) Button(onClick = { roll() }, enabled = !rolling, modifier = mod, shape = RoundedCornerShape(12.dp)) {
-                Icon(DiceIcon, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp))
-                Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            } else FilledTonalButton(onClick = { roll() }, enabled = !rolling, modifier = mod, shape = RoundedCornerShape(12.dp)) {
-                Icon(DiceIcon, null, Modifier.size(18.dp)); Spacer(Modifier.width(10.dp))
-                Text(label, fontWeight = FontWeight.Bold)
-            }
-            problem?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+        GroupTitle("Look in")
+        Row { Choice("The Vault", !fromLibrary, { fromLibrary = false }); Choice("My Library", fromLibrary, { fromLibrary = true }) }
+        if (!fromLibrary) Toggle("Only well-known games", "From each system's Top 10", topOnly) { topOnly = it }
+        GroupTitle("Made by", note = "any, unless you pick")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Brand.entries.forEach { b -> Tag(b.label, b in brands, { brands = if (b in brands) brands - b else brands + b }) }
         }
-
-        val reel: @Composable (Modifier) -> Unit = { m ->
-            Column(m, horizontalAlignment = Alignment.CenterHorizontally) {
-                val f = frame
-                Box(
-                    Modifier.width(if (wide) 136.dp else 200.dp).aspectRatio(0.75f)
-                        .graphicsLayer { scaleX = land.value; scaleY = land.value }
-                        .clip(RoundedCornerShape(18.dp))
-                        .then(if (f == null) Modifier.shimmer() else Modifier),
-                ) {
-                    if (f != null) CoverArt(f.id, f.title, Modifier.matchParentSize(), system = f.system, regions = f.regions, exactName = f.exact)
-                    else Text("?", style = MaterialTheme.typography.displayLarge, color = Muted, modifier = Modifier.align(Alignment.Center))
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(f?.title ?: " ", fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = if (wide) 1 else 2,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                Text(f?.system?.let { Systems.find(it)?.name ?: it } ?: " ", color = Accent, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(12.dp))
-                val r = result
-                if (r != null && !rolling) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            when (r) { is Pick.Vault -> onGame(r.g); is Pick.Owned -> onOwned(r.g) }
-                        },
-                        modifier = Modifier.fillMaxWidth().height(50.dp).focusRing(RoundedCornerShape(16.dp), 1.02f).focusRequester(takeFocus),
-                        shape = RoundedCornerShape(16.dp),
-                    ) { Text(if (r is Pick.Owned) "▶  Play" else "Get game", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
-                    Spacer(Modifier.height(8.dp))
-                }
-                rollButton()
-            }
-        }
-
-        if (wide) {
-            Row(Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                content(Modifier.weight(1.4f).verticalScroll(androidx.compose.foundation.rememberScrollState()))
-                reel(Modifier.weight(1f))
-            }
-        } else {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                reel(Modifier.fillMaxWidth())
-                Spacer(Modifier.height(16.dp))
-                content(Modifier.fillMaxWidth())
+        GroupTitle("Systems")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Systems.all.filter { brands.isEmpty() || it.brand in brands }.forEach { s ->
+                Tag(s.name, s.code in systems, { systems = if (s.code in systems) systems - s.code else systems + s.code })
             }
         }
     }

@@ -1,290 +1,137 @@
 package com.vaultview.app.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vaultview.app.data.Brand
+import com.vaultview.app.data.Catalog
+import com.vaultview.app.data.Downloads
 import com.vaultview.app.data.Game
 import com.vaultview.app.data.GameSystem
+import com.vaultview.app.data.Library
+import com.vaultview.app.data.LibraryGame
+import com.vaultview.app.data.Playtime
 import com.vaultview.app.data.Systems
-import com.vaultview.app.data.Vimm
 
+private val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+
+/** Browse: what you were playing, today's pick, then every system grouped by who made it. */
 @Composable
-fun HomeScreen(onSystem: (String) -> Unit, onGame: (Game) -> Unit, onSearch: () -> Unit, onOwned: (com.vaultview.app.data.LibraryGame) -> Unit = {}, onRandom: () -> Unit = {}) {
+fun HomeScreen(onSystem: (String) -> Unit, onGame: (Game) -> Unit, onSearch: () -> Unit, onOwned: (LibraryGame) -> Unit, onRandom: () -> Unit) {
     val wide = LocalWide.current
-    val library = com.vaultview.app.data.Downloads.library().take(20)
-    val playing = com.vaultview.app.data.Library.games
-        .mapNotNull { g -> com.vaultview.app.data.Playtime.of(g)?.let { g to it } }
-        .sortedByDescending { it.second.lastPlayed }.take(12).map { it.first }
-    val gotd = remember(com.vaultview.app.data.Catalog.built) { gameOfTheDay() }
-    var brandName by rememberSaveable { mutableStateOf<String?>(null) }
-    val brand = brandName?.let { Brand.valueOf(it) }
-    val shown = Systems.all.filter { brand == null || it.brand == brand }
-    val consoles = shown.filterNot { it.handheld }.sortedBy { it.year }
-    val handhelds = shown.filter { it.handheld }.sortedBy { it.year }
-    val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> GridItemSpan = { GridItemSpan(it.maxLineSpan) }
+    val pick = remember(Catalog.built) { gameOfTheDay() }
+    val total = remember(Catalog.built) { Systems.all.sumOf { Catalog.systemNow(it.code)?.games?.size ?: 0 } }
+    val playing = remember(Library.games, Playtime.records.size, Playtime.records.values.sumOf { it.plays }) {
+        Library.games.mapNotNull { g -> Playtime.of(g)?.let { g to it } }.sortedByDescending { it.second.lastPlayed }.take(8)
+    }
+    val recent = remember(Downloads.items.size) { Downloads.library().take(10) }
 
-    val glow by animateColorAsState(brand?.color ?: VimmRed, tween(600), label = "glow")
-    Box(Modifier.fillMaxSize()) {
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            // Soft light in the selected maker's colour, fading out well before the edges.
-            drawRect(Brush.radialGradient(
-                listOf(glow.copy(alpha = 0.24f), glow.copy(alpha = 0.08f), Color.Transparent),
-                center = Offset(size.width * 0.15f, 0f), radius = size.maxDimension * 0.6f,
-            ))
-        }
-    )
+    var opened by rememberSaveable { mutableStateOf<String?>(null) } // the tile to come back to
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (wide) 190.dp else 160.dp),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(if (wide) 212.dp else 160.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize().mainList(),
     ) {
-        item(span = full) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (wide) {
-                    Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
-                        Text("The Vault", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Pick a manufacturer, then a system", color = Muted, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(bottom = 4.dp))
-                    }
-                } else {
-                    Column(Modifier.padding(top = 8.dp, bottom = 4.dp).weight(1f)) {
-                        Text("The Vault", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
-                        Text("Pick a manufacturer, then a system", color = Muted, style = MaterialTheme.typography.bodyMedium)
-                    }
+        item(span = full, key = "top") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.weight(1f).height(44.dp).then(if (playing.isEmpty() && opened == null) Modifier.initialFocus() else Modifier)
+                        .focusRing().clip(Corner).background(PanelHi).clickable(onClick = onSearch).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(SearchLineIcon, null, Modifier.size(20.dp), tint = Muted)
+                    Text(if (total > 0) "Search %,d games".format(total) else "Search the Vault", color = Muted, style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1, modifier = Modifier.padding(start = 10.dp))
                 }
-                // Surprise me and Search, top right of Browse.
-                ToolButton("Surprise me", onRandom, icon = DiceIcon)
-                Spacer(Modifier.width(10.dp))
-                ToolButton("Search", onSearch, icon = SearchLineIcon)
+                ToolButton("Surprise me", onRandom, icon = DiceIcon, height = 44.dp)
             }
-        }
-        if (gotd != null) {
-            item(span = full, key = "gotd") { Box(Modifier.padding(top = 4.dp)) { GameOfTheDayCard(gotd) { onGame(gotd) } } }
         }
         if (playing.isNotEmpty()) {
-            item(span = full) { SectionLabel("Continue playing  ·  press Start to jump back in") }
-            item(span = full) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    modifier = Modifier.bleed(10.dp),
-                ) {
-                    items(playing, key = { "p-" + it.key }) { g ->
-                        ContinueCard(g) { onOwned(g) }
+            item(span = full, key = "playing-t") { GroupTitle("Keep playing") }
+            item(span = full, key = "playing") {
+                Shelf(playing, { it.first.key }) { i, (g, r) ->
+                    ShelfTile(g.gameId, g.title, g.system?.code, g.regions, Playtime.format(r.seconds), g.baseName,
+                        if (i == 0 && opened == null) Modifier.initialFocus() else Modifier) { onOwned(g) }
+                }
+            }
+        }
+        if (pick != null) item(span = full, key = "pick") { TodaysPick(pick, if (opened == "today") Modifier.initialFocus() else Modifier) { opened = "today"; onGame(pick) } }
+        if (recent.isNotEmpty()) {
+            item(span = full, key = "recent-t") { GroupTitle("Just downloaded") }
+            item(span = full, key = "recent") {
+                Shelf(recent, { it.key }) { _, d ->
+                    ShelfTile(d.gameId, d.title, d.system?.code, emptyList(), d.system?.name ?: "") {
+                        Library.games.firstOrNull { it.gameId == d.gameId }?.let(onOwned) ?: onGame(Game(d.gameId, d.title, d.system?.name))
                     }
                 }
             }
         }
-        if (library.isNotEmpty()) {
-            item(span = full) { SectionLabel("Recently downloaded") }
-            item(span = full) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    modifier = Modifier.bleed(10.dp),
-                ) {
-                    items(library, key = { it.key }) { d ->
-                        val g = Game(d.gameId, d.title, d.system?.name)
-                        Box(Modifier.width(if (wide) 104.dp else 96.dp)) { GameCard(g.copy(system = d.system?.code), showSystem = true) { onGame(g) } }
-                    }
-                }
+        Brand.entries.forEach { b ->
+            val list = Systems.all.filter { it.brand == b }.sortedWith(compareBy({ it.handheld }, { it.year }))
+            if (list.isEmpty()) return@forEach
+            item(span = full, key = "h-${b.name}") { GroupTitle(b.label) }
+            itemsIndexed(list, key = { _, s -> s.code }, contentType = { _, _ -> "system" }) { _, s ->
+                SystemRow(s, if (s.code == opened) Modifier.initialFocus() else Modifier) { opened = s.code; onSystem(s.code) }
             }
         }
-        item(span = full) {
-            BrandPicker(brand, wide) { brandName = it?.name }
-        }
-        if (brand == null) {
-            var idx = 0
-            Brand.entries.forEach { b ->
-                val list = Systems.all.filter { it.brand == b }.sortedWith(compareBy({ it.handheld }, { it.year }))
-                item(span = full, key = "h-${b.name}") { BrandHeader(b, list.size) }
-                itemsIndexed(list, key = { _, s -> s.code }) { i, s ->
-                    val n = idx + i
-                    Box(Modifier.animateItem().staggerIn(n).then(if (n == 0) Modifier.initialFocus() else Modifier)) { SystemCard(s) { onSystem(s.code) } }
-                }
-                idx += list.size
-            }
-        }
-        if (brand != null && consoles.isNotEmpty()) {
-            item(span = full, key = "consoles") { SectionLabel("Consoles") }
-            itemsIndexed(consoles, key = { _, s -> s.code }) { i, s ->
-                Box(Modifier.animateItem().staggerIn(i).then(if (i == 0) Modifier.initialFocus() else Modifier)) { SystemCard(s) { onSystem(s.code) } }
-            }
-        }
-        if (brand != null && handhelds.isNotEmpty()) {
-            item(span = full, key = "handhelds") { SectionLabel("Handhelds") }
-            itemsIndexed(handhelds, key = { _, s -> s.code }) { i, s ->
-                Box(Modifier.animateItem().staggerIn(consoles.size + i)) { SystemCard(s) { onSystem(s.code) } }
-            }
-        }
-    }
     }
 }
 
 @Composable
-private fun SectionLabel(text: String) = Text(
-    text.uppercase(), color = Muted, style = MaterialTheme.typography.labelMedium,
-    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp),
-)
-
-@Composable
-private fun BrandPicker(selected: Brand?, wide: Boolean, onPick: (Brand?) -> Unit) {
+private fun <T> Shelf(items: List<T>, key: (T) -> Any, tile: @Composable (Int, T) -> Unit) {
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-        modifier = Modifier.bleed(10.dp),
-    ) {
-        item { BrandTile("All", Systems.all.size, VimmRed.copy(red = 0.8f), selected == null, wide) { onPick(null) } }
-        items(Brand.entries) { b ->
-            BrandTile(b.label, Systems.all.count { it.brand == b }, b.color, selected == b, wide) { onPick(b) }
-        }
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp), modifier = Modifier.bleed(6.dp).stopAtEnd(),
+    ) { itemsIndexed(items, key = { _, t -> key(t) }) { i, t -> tile(i, t) } }
+}
+
+/** Boxes of different shapes stand on the same line, all the same height, like a real shelf. */
+@Composable
+private fun ShelfTile(
+    id: Int?, title: String, system: String?, regions: List<String>, note: String, exact: String? = null,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val h = 132.dp
+    val w = (h * boxShape(system)).coerceAtLeast(92.dp)
+    Column(modifier.focusRing().clip(Corner).clickable(onClick = onClick).padding(4.dp).width(w)) {
+        CoverArt(id, title, Modifier.height(h).fillMaxWidth().clip(CoverCorner), system, regions, exact)
+        Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Text(note, style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** One system: its name, year and size, with its best-known box at the end of the row. */
 @Composable
-private fun BrandTile(label: String, count: Int, color: Color, active: Boolean, wide: Boolean, onClick: () -> Unit) {
-    // Flat plate with a strip of the maker's colour down the left edge; the chosen one is tinted.
-    val shape = RoundedCornerShape(10.dp)
-    val fill by animateColorAsState(if (active) color.copy(alpha = 0.28f) else Panel, tween(250), label = "fill")
-    val edge by animateColorAsState(if (active) color.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.08f), tween(250), label = "edge")
+private fun SystemRow(sys: GameSystem, modifier: Modifier, onClick: () -> Unit) {
+    val data = remember(sys.code, Catalog.built) { Catalog.systemNow(sys.code) }
+    val top = data?.top?.firstOrNull()
     Row(
-        Modifier
-            .width(150.dp)
-            .height(if (wide) 56.dp else 64.dp)
-            .focusRing(shape, 1.04f)
-            .clip(shape)
-            .background(fill)
-            .border(BorderStroke(1.dp, edge), shape)
-            .clickable(onClick = onClick),
+        modifier.fillMaxWidth().height(68.dp).focusRing().clip(Corner).background(Panel).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(color))
-        Column(Modifier.padding(horizontal = 12.dp)) {
-            Text(label, fontWeight = FontWeight.Bold, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-            Text("$count systems", style = MaterialTheme.typography.labelSmall,
-                color = if (active) Color.White.copy(alpha = 0.75f) else Muted)
+        Box(Modifier.width(4.dp).fillMaxHeight().background(sys.brand.color))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(sys.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (data != null) "${sys.year}, %,d games".format(data.games.size) else "${sys.year}", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
-    }
-}
-
-@Composable
-private fun SystemCard(sys: GameSystem, onClick: () -> Unit) {
-    val covers by produceState(emptyList<Game>(), sys.code) {
-        // Retry a couple of times: dozens of cards load at once on first launch.
-        repeat(3) { attempt ->
-            val r = runCatching { Vimm.topGames(sys.code).take(3) }
-            if (r.isSuccess) { value = r.getOrThrow(); return@produceState }
-            kotlinx.coroutines.delay(1500L * (attempt + 1))
-        }
-    }
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(if (LocalWide.current) 1.5f else 1.15f)
-            .focusRing(shape, lift = 1.03f)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(sys.brand.color.copy(alpha = 0.9f), Panel)))
-            .clickable(onClick = onClick)
-    ) {
-        // Fanned stack of the system's top-rated box art.
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 10.dp).height(96.dp).width(120.dp)) {
-            covers.reversed().forEachIndexed { i, g ->
-                val idx = covers.size - 1 - i
-                CoverArt(
-                    g.id, null,
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = (-idx * 26).dp, y = (idx * 6).dp)
-                        .rotate(-6f + idx * 6f)
-                        .width(62.dp)
-                        .height(84.dp)
-                        .shadow(8.dp, RoundedCornerShape(8.dp))
-                        .clip(RoundedCornerShape(8.dp))
-                )
-            }
-        }
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))
-            )
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-            Text(sys.name, color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
-            Text("${sys.year} · ${sys.brand.label}", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-/** A wide card for a game you've been playing: box art, title, time played. */
-@Composable
-private fun ContinueCard(g: com.vaultview.app.data.LibraryGame, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    val rec = com.vaultview.app.data.Playtime.of(g)
-    Row(
-        Modifier.width(300.dp).height(120.dp).focusRing(shape, 1.04f).clip(shape)
-            .background(Brush.horizontalGradient(listOf((g.system?.brand?.color ?: Accent).copy(alpha = 0.35f), Panel)))
-            .clickable(onClick = onClick).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CoverArt(g.gameId, g.title, Modifier.fillMaxHeight().aspectRatio(0.75f).clip(RoundedCornerShape(10.dp)),
-            system = g.system?.code, regions = g.regions, exactName = g.baseName)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(g.title, fontWeight = FontWeight.Bold, maxLines = 2, color = Color.White,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(g.system?.name ?: "", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.height(6.dp))
-            rec?.let { Text("▶ " + com.vaultview.app.data.Playtime.format(it.seconds), color = VimmTitle, style = MaterialTheme.typography.labelMedium) }
-        }
-    }
-}
-
-/** Section title for a manufacturer on the All view. */
-@Composable
-private fun BrandHeader(b: Brand, count: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)) {
-        Box(Modifier.width(4.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(b.color))
-        Spacer(Modifier.width(10.dp))
-        Text(b.label, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.width(10.dp))
-        Text("$count systems", color = Muted, style = MaterialTheme.typography.labelLarge)
+        if (top != null) CoverArt(top.id, null, Modifier.fillMaxHeight().aspectRatio(sys.boxShape.coerceAtMost(1.1f)), sys.code, top.regions, align = Alignment.CenterEnd)
     }
 }

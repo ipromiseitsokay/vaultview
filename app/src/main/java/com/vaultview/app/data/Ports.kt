@@ -32,8 +32,26 @@ data class Port(
     val version: String?,
     val reviews: Int,
     val needs: List<String>, // what the port asks you to provide, e.g. "Super Mario 64 ROM"
+    val about: String? = null,
+    val genres: List<String> = emptyList(),
+    val likes: Int = 0,        // reviewers who recommend it
+    val broken: Int = 0,       // reviewers who couldn't get it running
+    val issues: Int = 0,       // reviewers who hit real problems
+    val updated: Long = 0,     // last release, epoch ms
+    val aiMade: Boolean = false, // the catalog marks the port's code as AI-generated
     val android: AndroidBuild? = null, // the checked Android download, when the daily list found one
 ) {
+    /** How it runs, in plain words, from the reviews players left on Quiver. Null when too few did. */
+    val verdict: String? get() = if (reviews < 3) null else when {
+        broken * 3 >= reviews -> "Often doesn't run"
+        (broken + issues) * 3 >= reviews -> "Runs with problems"
+        likes * 10 >= reviews * 9 -> "Runs great"
+        else -> "Runs well"
+    }
+
+    /** Ranks well-liked ports with many reviews above ones with a single good review. */
+    val score: Double get() = (likes + 2.0) / (reviews + 5.0)
+
     /** The vimm.net system the original game came out on, if the Vault has it. */
     val vimmSystem: String? get() = consoles.firstNotNullOfOrNull { Ports.consoleToVimm[it] }
 }
@@ -73,7 +91,7 @@ object Ports {
         "gb" to "GB", "gbc" to "GBC", "gba" to "GBA", "vb" to "VB", "nds" to "DS", "3ds" to "3DS",
         "ps1" to "PS1", "ps2" to "PS2", "ps3" to "PS3", "psp" to "PSP", "og xbox" to "Xbox", "x360" to "Xbox360",
         "sms" to "SMS", "gg" to "GG", "gen" to "Genesis", "segacd" to "SegaCD", "32x" to "32X",
-        "saturn" to "Saturn", "dreamcast" to "Dreamcast", "cdi" to "CDi",
+        "saturn" to "Saturn", "dreamcast" to "Dreamcast", "cdi" to "CDi", "3do" to "3DO",
     )
 
     val consoleNames = mapOf(
@@ -82,7 +100,8 @@ object Ports {
         "ps1" to "PlayStation", "ps2" to "PS2", "ps3" to "PS3", "ps4" to "PS4", "psp" to "PSP", "vita" to "Vita",
         "og xbox" to "Xbox", "x360" to "Xbox 360", "sms" to "Master System", "gg" to "Game Gear", "gen" to "Genesis",
         "segacd" to "Sega CD", "saturn" to "Saturn", "dreamcast" to "Dreamcast", "arcade" to "Arcade", "pc" to "PC",
-        "mobile" to "Mobile",
+        "mobile" to "Mobile", "3do" to "3DO", "ami" to "Amiga", "32x" to "Sega 32X", "vb" to "Virtual Boy", "cdi" to "CD-i",
+        "switch2" to "Switch 2", "ps5" to "PS5", "xone" to "Xbox One",
     )
 
     private fun cacheFile(context: Context) = File(context.filesDir, "ports.json")
@@ -90,7 +109,7 @@ object Ports {
     /** Shows the saved list straight away, then refreshes it if it's more than a day old. */
     suspend fun load(context: Context, force: Boolean = false) {
         val file = cacheFile(context)
-        if (items.isEmpty() && file.exists()) runCatching { items = parse(JSONArray(file.readText())) }
+        if (items.isEmpty() && file.exists()) runCatching { items = withContext(Dispatchers.IO) { parse(JSONArray(file.readText())) } }
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < 24 * 3600 * 1000L
         if (fresh && !force && items.isNotEmpty()) return
         loading = true
@@ -102,7 +121,7 @@ object Ports {
                 runCatching { dailyList() }.getOrNull()?.let { return@withContext it }
                 val out = JSONArray()
                 var cursor: String? = null
-                repeat(6) { // up to 600 ports
+                repeat(15) { // up to 1500 ports
                     val url = "$API/apps?os=android&projectType=port&sort=rating&limit=100" +
                         (cursor?.let { "&cursor=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
                     val page = JSONObject(get(url))
@@ -113,8 +132,8 @@ object Ports {
                 }
                 out
             }
-            file.writeText(all.toString())
-            items = parse(all)
+            withContext(Dispatchers.IO) { file.writeText(all.toString()) }
+            items = withContext(Dispatchers.Default) { parse(all) }
         } catch (e: Exception) {
             if (items.isEmpty()) error = "Couldn't reach the ports catalog. Check your connection."
         } finally {
@@ -154,12 +173,16 @@ object Ports {
             developer = o.optJSONObject("developer")?.let { s(it, "name") },
             consoles = o.optJSONArray("consoles")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             gameTitle = s(game, "title"),
-            capsule = s(art, "capsule"),
+            capsule = s(art, "capsule") ?: s(game, "art"),
             hero = s(art, "hero") ?: s(art, "header"),
             icon = s(o, "artwork") ?: s(game, "artwork"),
             version = s(o, "lastReleaseVersion"),
             reviews = o.optInt("reviewCount"),
             needs = needs,
+            about = s(o, "description"),
+            genres = o.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            likes = o.optInt("recommended"), broken = o.optInt("reportBroken"), issues = o.optInt("reportIssues"),
+            updated = o.optLong("lastReleaseAt"), aiMade = o.optString("aiLevel") == "generated",
             android = o.optJSONObject("android")?.let { a ->
                 AndroidBuild(a.getString("url"), a.getString("filename"), s(a, "sha256"), s(a, "apk"))
             },
@@ -192,6 +215,42 @@ object Ports {
     // ---- Installing --------------------------------------------------------------------------
 
     private fun prefs(context: Context) = context.getSharedPreferences("ports", Context.MODE_PRIVATE)
+
+    /** The original game, if it's already in the ROMs folder. */
+    fun owned(p: Port, library: Map<String, LibraryGame>): LibraryGame? {
+        val sys = p.vimmSystem ?: return null
+        val t = p.gameTitle ?: p.name
+        return library[ownKey(sys, t)]
+    }
+
+    /** Library games by system and title, for [owned]. Handles "Legend of Zelda, The - X" against "The Legend of Zelda: X". */
+    fun ownIndex(games: List<LibraryGame>): Map<String, LibraryGame> =
+        games.filter { it.system != null }.associateBy { ownKey(it.system!!.code, it.title) }
+
+    internal fun ownKey(system: String, title: String): String {
+        val t = Regex("^(.+?), (The|A|An)\\b(.*)$").find(title)?.let { "${it.groupValues[2]} ${it.groupValues[1]}${it.groupValues[3]}" } ?: title
+        return system + ":" + norm(java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")).removePrefix("the")
+    }
+
+    /**
+     * True when a newer release than the installed one is out. Uses the release VaultView installed, or
+     * the app's own version number for ports installed by Quiver.
+     */
+    fun hasUpdate(context: Context, p: Port): Boolean {
+        val pkg = installed[p.slug] ?: return false
+        val latest = p.version ?: return false
+        prefs(context).getString("_v:${p.slug}", null)?.let { return it != latest }
+        val have = runCatching { context.packageManager.getPackageInfo(pkg, 0).versionName }.getOrNull()
+        return newer(latest, have)
+    }
+
+    /** Compares version numbers; false unless both clearly are one ("v2.0.4", "1.10"). */
+    internal fun newer(latest: String, have: String?): Boolean {
+        fun parts(v: String?) = Regex("(\\d+(?:\\.\\d+)+)").find(v ?: "")?.value?.split('.')?.map { it.toIntOrNull() ?: 0 }
+        val a = parts(latest) ?: return false; val b = parts(have) ?: return false
+        for (i in 0 until maxOf(a.size, b.size)) { val d = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }; if (d != 0) return d > 0 }
+        return false
+    }
 
     /** Installed ports on this device: slug to Android package. Updated by [refreshInstalled] and [sync]. */
     var installed by mutableStateOf<Map<String, String>>(emptyMap())
@@ -314,6 +373,7 @@ object Ports {
             val asset = p.android?.let { Asset(it.url, it.filename, it.sha256) }
                 ?: withContext(Dispatchers.IO) { androidAsset(p.slug) }
                 ?: throw IOException("No Android download for this port yet. Try it in Quiver.")
+            if (asset.sha256 == null) throw IOException("The catalog has no checksum for this build yet, so it can't be verified. Try again later, or get it in Quiver.")
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             // Earlier port downloads have been handed to Android already; don't let them pile up.
             dir.listFiles { f -> f.name.startsWith("port-") }?.forEach { it.delete() }
@@ -326,7 +386,7 @@ object Ports {
                 if (download.name.endsWith(".apk", true)) download else apkFromZip(download, dir, p.slug)
             }
             context.packageManager.getPackageArchiveInfo(apk.path, 0)?.packageName?.let {
-                prefs(context).edit().putString(p.slug, it).apply()
+                prefs(context).edit().putString(p.slug, it).apply { p.version?.let { v -> putString("_v:${p.slug}", v) } }.apply()
             }
             Installer.openInstaller(context, apk)
             messages[p.slug] = "Finish installing in Android's prompt"

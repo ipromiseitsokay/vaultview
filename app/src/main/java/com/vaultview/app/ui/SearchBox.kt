@@ -5,10 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,13 +39,14 @@ fun SearchBox(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     autoFocus: Boolean = false,
+    startTyping: Boolean = false,
 ) {
-    var editing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(startTyping) }
     var hadFocus by remember { mutableStateOf(false) }
     var focusedAt by remember { mutableStateOf(0L) }
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val shape = RoundedCornerShape(28.dp)
+    val shape = Corner
 
     AnimatedContent(
         targetState = editing,
@@ -56,12 +56,12 @@ fun SearchBox(
     ) { isEditing ->
         if (!isEditing) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                Modifier.fillMaxWidth().height(44.dp)
                     .then(if (autoFocus) Modifier.initialFocus() else Modifier)
                     .onFocusChanged { if (it.isFocused) focusedAt = android.os.SystemClock.uptimeMillis() }
-                    .focusRing(shape, 1.02f)
+                    .focusRing()
                     .clip(shape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                    .background(PanelHi)
                     .clickable {
                         // Only a deliberate press opens typing, not one that arrives as the highlight lands here.
                         if (android.os.SystemClock.uptimeMillis() - focusedAt > 450) { hadFocus = false; editing = true }
@@ -77,7 +77,7 @@ fun SearchBox(
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = onClear) { Icon(Icons.Filled.Close, "Clear") }
+                    IconPlate(Icons.Filled.Close, "Clear", onClear)
                 }
             }
         } else {
@@ -86,7 +86,7 @@ fun SearchBox(
                 onValueChange = onQueryChange,
                 placeholder = { Text(placeholder) },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Filled.Close, "Clear") } },
+                trailingIcon = { if (query.isNotEmpty()) IconPlate(Icons.Filled.Close, "Clear", onClear) },
                 singleLine = true,
                 shape = shape,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

@@ -1,21 +1,12 @@
 package com.vaultview.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,76 +18,135 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/*
- * Plain, squared-off controls in the spirit of vimm.net itself: a flat dark plate, a hairline edge,
- * a line icon and a short label. No emoji, no pill-shaped candy buttons.
- */
-
-private val ToolShape = RoundedCornerShape(10.dp)
-private val Hairline = Color.White.copy(alpha = 0.09f)
-
-/** The standard small button for toolbars and headers. */
+/** The one loud button on a screen: Download, Play, Install. [progress] fills it from the left. */
 @Composable
-fun ToolButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    enabled: Boolean = true,
-    trailing: ImageVector? = null,
-    height: Dp = 44.dp,
+fun MainButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
+    detail: String? = null, enabled: Boolean = true, progress: Float? = null, height: Dp = 54.dp,
 ) {
-    Surface(
-        onClick = onClick, enabled = enabled, shape = ToolShape,
-        color = PanelHi, contentColor = if (enabled) Color.White else Muted,
-        border = BorderStroke(1.dp, Hairline),
-        modifier = modifier.focusRing(ToolShape, 1.03f).height(height),
+    Box(
+        modifier.height(height).focusRing().clip(Corner).background(if (enabled && progress == null) VimmRed else PanelHi)
+            .semantics { if (!enabled) disabled() }.clickable(role = Role.Button) { if (enabled) onClick() },
     ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp), tint = VimmTitle.copy(alpha = if (enabled) 0.9f else 0.4f))
-                Spacer(Modifier.width(9.dp))
-            }
-            Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (trailing != null) {
-                Spacer(Modifier.width(4.dp))
-                Icon(trailing, null, Modifier.size(18.dp), tint = Muted)
+        if (progress != null) Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(VimmRed))
+        Row(Modifier.fillMaxHeight().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            val tint = if (enabled) Color.White else Muted
+            if (icon != null) { Icon(icon, null, Modifier.size(22.dp), tint = tint); Spacer(Modifier.width(12.dp)) }
+            Column {
+                Text(text, color = tint, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail != null) Text(detail, color = tint.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** Two or more options side by side in one plate; the chosen one is lit. */
+/** Every other button: a flat plate with a short label. */
 @Composable
-fun ToolSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun ToolButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
+    enabled: Boolean = true, trailing: ImageVector? = null, height: Dp = 40.dp,
+) {
     Row(
-        modifier.height(44.dp).clip(ToolShape).background(Panel).border(1.dp, Hairline, ToolShape).padding(4.dp),
+        modifier.height(height).focusRing().clip(Corner).background(PanelHi)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            val inner = RoundedCornerShape(7.dp)
-            Box(
-                Modifier.height(36.dp).focusRing(inner, 1.04f).clip(inner)
-                    .background(if (on) PanelHi else Color.Transparent)
-                    .then(if (on) Modifier.border(1.dp, Hairline, inner) else Modifier)
-                    .clickable { onSelect(i) }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (on) Color.White else Muted)
-            }
+        val tint = if (enabled) Ink else Muted
+        if (icon != null) { Icon(icon, null, Modifier.size(18.dp), tint = tint); Spacer(Modifier.width(8.dp)) }
+        Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (trailing != null) { Spacer(Modifier.width(4.dp)); Icon(trailing, null, Modifier.size(18.dp), tint = Muted) }
+    }
+}
+
+/** A button that's only an icon. */
+@Composable
+fun IconPlate(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Ink, badge: String? = null) {
+    Box(
+        modifier.size(40.dp).focusRing().clip(Corner).clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(22.dp), tint = tint)
+        if (badge != null) Text(badge, color = Color(0xFF1B1804), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopEnd).background(Accent, Corner).padding(horizontal = 4.dp))
+    }
+}
+
+/** A choice in a row of choices: plain text, underlined in yellow when it's the current one. */
+@Composable
+fun Choice(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, pad: Dp = 12.dp) {
+    Box(
+        modifier.height(36.dp).focusRing().clip(Corner).clickable(role = Role.Tab, onClick = onClick).padding(horizontal = pad),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Ink else Muted, maxLines = 1,
+            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+        if (on) Box(Modifier.align(Alignment.BottomCenter).size(18.dp, 3.dp).background(Accent))
+    }
+}
+
+/** A multi-select tag: outlined, filled when picked. */
+@Composable
+fun Tag(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier.height(34.dp).focusRing().clip(Corner).background(if (on) Accent else Color.Transparent)
+            .border(1.dp, if (on) Accent else Line, Corner).clickable(role = Role.Checkbox, onClick = onClick).padding(horizontal = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Color(0xFF1B1804) else Ink, maxLines = 1)
+    }
+}
+
+/** A settings switch: the whole row is the target, and the state is spelled out. */
+@Composable
+fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().focusRing().clip(Corner).toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
+        Spacer(Modifier.width(16.dp))
+        Text(if (checked) "On" else "Off", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            color = if (checked) Color(0xFF1B1804) else Muted,
+            modifier = Modifier.width(44.dp).background(if (checked) Accent else PanelHi, Corner).padding(vertical = 5.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** A heading for a group of things. */
+@Composable
+fun GroupTitle(text: String, modifier: Modifier = Modifier, note: String? = null) {
+    Row(modifier.padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Text(text, style = MaterialTheme.typography.titleMedium)
+        if (note != null) Text(note, color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 10.dp, bottom = 1.dp))
+    }
+}
+
+/** One line of a details table. */
+@Composable
+fun Fact(label: String, value: String, width: Dp = 84.dp) {
+    Row(Modifier.padding(vertical = 2.dp)) {
+        Text(label, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(width))
+        Text(value, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** A plain progress bar. */
+@Composable
+fun ProgressLine(progress: Float?, modifier: Modifier = Modifier, color: Color = Accent) {
+    Box(modifier.fillMaxWidth().height(6.dp).background(PanelHi)) {
+        if (progress != null) Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0.01f, 1f)).background(color))
     }
 }
 
@@ -109,6 +159,9 @@ private fun lined(name: String, d: String) = ImageVector.Builder(name, 24.dp, 24
     .addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
         strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
     .build()
+
+/** A plain arrow back. */
+val BackIcon: ImageVector by lazy { lined("Back", "M11,5l-7,7l7,7 M4.5,12h15.5") }
 
 /** A die showing five. */
 val DiceIcon: ImageVector by lazy {

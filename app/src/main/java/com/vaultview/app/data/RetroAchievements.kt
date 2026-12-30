@@ -37,7 +37,7 @@ object RetroAchievements {
         "SegaCD" to 9, "32X" to 10, "SMS" to 11, "PS1" to 12, "Lynx" to 13, "GG" to 15, "GameCube" to 16,
         "Jaguar" to 17, "DS" to 18, "Wii" to 19, "WiiU" to 20, "PS2" to 21, "Xbox" to 22, "Atari2600" to 25,
         "VB" to 28, "Saturn" to 39, "Dreamcast" to 40, "PSP" to 41, "CDi" to 42, "Atari5200" to 50,
-        "Atari7800" to 51, "3DS" to 62, "TGCD" to 76, "JaguarCD" to 77,
+        "Atari7800" to 51, "3DS" to 62, "TGCD" to 76, "3DO" to 43, "DSi" to 78, "N3DS" to 62, "JaguarCD" to 77,
     )
 
     private lateinit var prefs: SharedPreferences

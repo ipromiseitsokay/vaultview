@@ -20,6 +20,8 @@ data class DownloadRequest(
     val form: List<Pair<String, String>> = emptyList(),
     val referer: String,
     val userAgent: String,
+    /** The size printed on the game page, e.g. "680 MB"; the server's answer has to be close to it. */
+    val listedSize: String? = null,
 )
 
 enum class DownloadState { QUEUED, DOWNLOADING, EXTRACTING, DONE, FAILED, CANCELLED }
@@ -39,6 +41,10 @@ class DownloadItem(
     var fileName by mutableStateOf<String?>(null)
     var savedTo by mutableStateOf<String?>(null)
     var files by mutableStateOf<List<String>>(emptyList())
+    /** Stopped by a safety check rather than a network problem. */
+    var blocked by mutableStateOf(false)
+    /** What the known-good comparison said, when that experiment is on. */
+    var check by mutableStateOf<String?>(null)
     var finishedAt by mutableLongStateOf(0L)
     /** Bytes per second, smoothed. */
     var speed by mutableLongStateOf(0L)
@@ -65,6 +71,7 @@ object Downloads {
                 savedTo = o.optString("savedTo").ifBlank { null }
                 files = o.optJSONArray("files")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
                 finishedAt = o.optLong("at")
+                check = o.optString("check").ifBlank { null }
             }
         }
     }
@@ -77,7 +84,7 @@ object Downloads {
     /** Tries a failed or cancelled download again (only possible in the session it started in). */
     fun retry(context: Context, item: DownloadItem) {
         if (item.request == null || item.active) return
-        item.cancelRequested = false; item.message = null; item.progress = 0f; item.bytes = 0; item.speed = 0
+        item.cancelRequested = false; item.message = null; item.progress = 0f; item.bytes = 0; item.speed = 0; item.blocked = false
         item.state = DownloadState.QUEUED
         ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
     }
@@ -110,7 +117,7 @@ object Downloads {
                 put("key", d.key); put("gameId", d.gameId); put("title", d.title)
                 put("system", d.systemCode ?: ""); put("file", d.fileName ?: "")
                 put("savedTo", d.savedTo ?: ""); put("at", d.finishedAt)
-                put("files", JSONArray(d.files))
+                put("files", JSONArray(d.files)); put("check", d.check ?: "")
             })
         }
         prefs.edit().putString("done", arr.toString()).apply()

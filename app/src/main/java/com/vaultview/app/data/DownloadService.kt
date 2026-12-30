@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,6 +42,7 @@ class DownloadService : Service() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false) // see open()
         .build()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -85,31 +87,46 @@ class DownloadService : Service() {
         }
     }
 
+    /** Follows redirects by hand so every stop on the way is checked before it's contacted. */
+    private fun open(start: HttpUrl, ask: (HttpUrl, Boolean) -> Request): okhttp3.Response {
+        var url = start
+        repeat(6) { hop ->
+            DownloadGuard.checkUrl(url)
+            val res = client.newCall(ask(url, hop == 0)).execute()
+            if (res.code !in listOf(301, 302, 303, 307, 308)) return res
+            val next = res.header("Location")?.let { url.resolve(it) }
+            res.close()
+            url = next ?: throw IOException("The site sent us nowhere. Open the game again and retry.")
+        }
+        throw IOException("Too many redirects. Open the game again and retry.")
+    }
+
     private suspend fun set(block: () -> Unit) = withContext(Dispatchers.Main) { block() }
 
     private suspend fun process(item: DownloadItem) {
         val req = item.request ?: return
         var temp: File? = null
         var partial: DocumentFile? = null
+        val written = mutableListOf<DocumentFile>()
         try {
             set { item.state = DownloadState.DOWNLOADING; item.message = null }
             // GET forms send their fields in the URL, like a browser does.
             val url = if (req.method.equals("GET", true) && req.form.isNotEmpty()) {
                 req.url.toHttpUrl().newBuilder().apply { req.form.forEach { (k, v) -> setQueryParameter(k, v) } }.build()
             } else req.url.toHttpUrl()
-            val http = Request.Builder().url(url)
+            fun ask(url: HttpUrl, first: Boolean) = Request.Builder().url(url)
                 .header("User-Agent", req.userAgent)
                 .header("Referer", req.referer)
                 .header("Accept", "*/*")
                 .apply { CookieManager.getInstance().getCookie(url.toString())?.let { header("Cookie", it) } }
                 .apply {
-                    if (req.method.equals("POST", true)) {
+                    if (first && req.method.equals("POST", true)) {
                         post(FormBody.Builder().apply { req.form.forEach { (k, v) -> add(k, v) } }.build())
                     }
                 }
                 .build()
 
-            client.newCall(http).execute().use { res ->
+            open(url, ::ask).use { res ->
                 if (!res.isSuccessful) throw IOException(
                     if (res.code in 400..499) "The site refused the download (HTTP ${res.code}). Open the game again and retry."
                     else "Server error (HTTP ${res.code}). Try again in a bit."
@@ -120,6 +137,10 @@ class DownloadService : Service() {
                 }
                 val name = fileNameFrom(res.header("Content-Disposition"), res.request.url.pathSegments.lastOrNull(), item.title)
                 val total = body.contentLength()
+                // Is this really the game? Name, size, then the first bytes, all before anything is saved.
+                DownloadGuard.checkName(name)
+                DownloadGuard.checkSize(total, req.listedSize)
+                DownloadGuard.checkHead(name, body.source().let { s -> s.request(512); s.buffer.snapshot(minOf(512, s.buffer.size.toInt())).toByteArray() })
                 set { item.fileName = name; item.total = total }
 
                 val root = targetRoot()
@@ -161,16 +182,17 @@ class DownloadService : Service() {
                     }
                 }
 
+                val crcs = if (extract && Settings.expVerify) mutableListOf<Long>() else null
                 if (extract) {
                     set { item.state = DownloadState.EXTRACTING; item.progress = 0f }
                     notify("Unpacking ${item.title}", null)
                     var lastUi = 0L
-                    val files = Extractor.extract(temp!!, { path -> dir.createPath(path) },
+                    val files = Extractor.extract(temp!!, { path -> dir.createPath(path) { written += it } },
                         onProgress = { p ->
                             val now = System.currentTimeMillis()
                             if (now - lastUi > 500) { lastUi = now; scope.launch(Dispatchers.Main) { item.progress = p } }
                         },
-                        isCancelled = { item.cancelRequested })
+                        isCancelled = { item.cancelRequested }, crcs = crcs)
                     set { item.message = "${files.size} file${if (files.size == 1) "" else "s"} unpacked"; item.files = files }
                 }
 
@@ -182,15 +204,21 @@ class DownloadService : Service() {
                     item.savedTo = listOfNotNull(Settings.folderLabel(), if (dir !== root) item.system?.folder else null).joinToString("/")
                     Downloads.persist()
                 }
+                // So the new game gets its Play button straight away.
+                if (Downloads.items.none { it.active }) kotlinx.coroutines.withContext(Dispatchers.Main) { runCatching { Library.scan(this@DownloadService) } }
+                // After "done", because the list may have to be fetched first.
+                if (crcs != null) runCatching { KnownDumps.check(this@DownloadService, item.system, crcs) }.getOrNull()?.let { r -> set { item.check = r; Downloads.persist() } }
                 // Frontends (ES-DE, iiSU): add this game's entry and art.
                 runCatching { Frontends.exportDownload(this@DownloadService, item) }
             }
         } catch (e: InterruptedException) {
-            partial?.delete()
+            partial?.delete(); written.forEach { it.delete() }
             set { item.state = DownloadState.CANCELLED; item.message = null }
         } catch (e: Exception) {
             partial?.delete()
+            if (e is BlockedDownload) written.forEach { it.delete() } // nothing from a bad archive stays behind
             set {
+                item.blocked = e is BlockedDownload
                 item.state = DownloadState.FAILED; item.message = e.message ?: e.javaClass.simpleName
                 com.vaultview.app.Sfx.play(com.vaultview.app.Sfx.Cue.ERROR)
             }
@@ -205,7 +233,7 @@ class DownloadService : Service() {
         fun dir(name: String): Dir
         fun newFile(name: String): DocumentFile
         fun open(file: DocumentFile): OutputStream
-        fun createPath(path: String): OutputStream
+        fun createPath(path: String, made: (DocumentFile) -> Unit): OutputStream
     }
 
     private inner class SafDir(val doc: DocumentFile) : Dir {
@@ -221,11 +249,11 @@ class DownloadService : Service() {
         override fun open(file: DocumentFile): OutputStream =
             contentResolver.openOutputStream(file.uri, "w") ?: throw IOException("Couldn't open ${file.name}")
 
-        override fun createPath(path: String): OutputStream {
+        override fun createPath(path: String, made: (DocumentFile) -> Unit): OutputStream {
             val parts = path.split('/')
             var d: Dir = this
             for (p in parts.dropLast(1)) d = d.dir(p)
-            val f = d.newFile(parts.last())
+            val f = d.newFile(parts.last()).also(made)
             return d.open(f)
         }
     }

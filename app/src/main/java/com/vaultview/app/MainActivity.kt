@@ -15,15 +15,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.vaultview.app.ui.Nav
 import com.vaultview.app.ui.VaultRoot
 import com.vaultview.app.ui.VaultTheme
 import kotlin.math.abs
 
-/** Whether the person is driving the app with buttons (true) or touch (false). */
+/** How the person is driving the app, and what the gamepad's extra buttons do. */
 object Controls {
+    /** Buttons (true) or touch (false), whichever was used last. */
     var usingController by mutableStateOf(false)
     /** Counts presses of Start; the app opens your last game when it changes. */
     var startPresses by mutableStateOf(0)
+    /** Last time anything was pressed or touched. */
+    var lastInput = SystemClock.uptimeMillis()
+
+    // Set by the screens. Each returns true if it did something.
+    var onY: () -> Boolean = { false }
+    var onX: () -> Boolean = { false }
+    var onTab: (Int) -> Boolean = { false }
+    var onSection: (Int) -> Boolean = { false }
+    /** Closes the idle slideshow; true if it was open. */
+    var onWake: (select: Boolean) -> Boolean = { false }
 }
 
 class MainActivity : ComponentActivity() {
@@ -71,17 +83,59 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) Controls.usingController = false
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            Controls.usingController = false; Controls.lastInput = SystemClock.uptimeMillis()
+        }
         return super.dispatchTouchEvent(ev)
     }
 
+    /**
+     * After a touch, Android stays in "touch mode", where nothing can hold the controller highlight. It
+     * leaves that mode by itself only for keys it understands, and this app handles the D-pad, stick, A
+     * and B itself, so it never did. (Pressing Y worked by accident: Android turns an unused Y into
+     * Space.) On Android 13 the mode is shared by every screen, so touching a Thor's bottom screen also
+     * switched off the controller up top. So: leave touch mode ourselves, on any button.
+     *
+     * Returns true when this press only brought the highlight back, so it isn't also used as a move.
+     */
+    private fun takeOver(): Boolean {
+        Controls.usingController = true
+        Controls.lastInput = SystemClock.uptimeMillis()
+        val view = composeView ?: return false
+        val lost = view.isInTouchMode
+        if (!lost && Nav.hasFocus) return false
+        if (lost || !view.isFocused) {
+            Nav.settling = true
+            view.requestFocusFromTouch() // the public way out of touch mode
+            Nav.settling = false
+        }
+        return Nav.reclaim()
+    }
+
+    private val composeView: android.view.View?
+        get() = findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)?.let { v ->
+            // setContent's ComposeView wraps the view that really takes focus.
+            (v as? ViewGroup)?.getChildAt(0) ?: v
+        }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (event.action == KeyEvent.ACTION_DOWN && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
-            Controls.usingController = true
+        val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        if (pressed && isPad(event) && Controls.onWake(code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_DPAD_CENTER)) { swallowUp += code; Controls.lastInput = SystemClock.uptimeMillis(); return true }
+        // Buttons with one job each. They work straight after a touch too.
+        val action: (() -> Boolean)? = when (code) {
+            KeyEvent.KEYCODE_BUTTON_START -> { { Controls.startPresses++; true } }
+            KeyEvent.KEYCODE_BUTTON_Y -> { { Controls.onY() } }
+            KeyEvent.KEYCODE_BUTTON_X -> { { Controls.onX() } }
+            KeyEvent.KEYCODE_BUTTON_L1 -> { { Controls.onTab(-1) } }
+            KeyEvent.KEYCODE_BUTTON_R1 -> { { Controls.onTab(1) } }
+            KeyEvent.KEYCODE_BUTTON_L2 -> { { Controls.onSection(-1) } }
+            KeyEvent.KEYCODE_BUTTON_R2 -> { { Controls.onSection(1) } }
+            else -> null
         }
-        if (code == KeyEvent.KEYCODE_BUTTON_START) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { Controls.startPresses++; Sfx.key(Sfx.Cue.SELECT) }
+        if (action != null) {
+            if (pressed) { takeOver(); if (action()) Sfx.key(Sfx.Cue.SELECT) }
+            swallowUp.remove(code)
             return true
         }
         if (dirIndex(code) >= 0) {
@@ -91,6 +145,7 @@ class MainActivity : ComponentActivity() {
                     // Many handhelds report the D-pad both as keys and as a hat axis; keep only one.
                     if (recentlyMoved(code)) return true
                     edge = 0
+                    if (takeOver()) { markMoved(code); Sfx.key(Sfx.Cue.MOVE); return true }
                 } else {
                     // Held D-pad: Android repeats fast. Drop repeats (never queue them) while the last
                     // move is still being drawn, pace them like the stick, and stop at the end of a list.
@@ -127,6 +182,8 @@ class MainActivity : ComponentActivity() {
                         return true
                     }
                     lastPress = now; lastPressKind = kind; lastPressCode = code
+                    // A right after a touch: show where the highlight is first, don't press something unseen.
+                    if (isPad(event) && takeOver() && kind == 1) { swallowUp += code; Sfx.key(Sfx.Cue.MOVE); return true }
                     Sfx.key(if (kind == 1) Sfx.Cue.SELECT else Sfx.Cue.BACK)
                     if (gamepad) {
                         super.dispatchKeyEvent(KeyEvent(event.downTime, event.eventTime, KeyEvent.ACTION_DOWN, mapped, 0))
@@ -148,7 +205,6 @@ class MainActivity : ComponentActivity() {
     /** D-pad hat and left stick, handled here so Android doesn't invent extra key presses. */
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         if (ev.isFromSource(InputDevice.SOURCE_JOYSTICK) && ev.actionMasked == MotionEvent.ACTION_MOVE) {
-            Controls.usingController = true
             val hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y)
             val sx = ev.getAxisValue(MotionEvent.AXIS_X)
@@ -169,6 +225,7 @@ class MainActivity : ComponentActivity() {
                 abs(y) > 0.6f -> if (y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
                 else -> 0
             }
+            if (dir != 0 && dir != held && Controls.onWake(false)) { held = dir; return true }
             if (dir != held) {
                 stopRepeat()
                 held = dir
@@ -183,7 +240,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun move(code: Int, fresh: Boolean) {
-        if (fresh) { if (recentlyMoved(code)) return; edge = 0 }
+        if (fresh) {
+            if (recentlyMoved(code)) return
+            edge = 0
+            if (takeOver()) { markMoved(code); Sfx.key(Sfx.Cue.MOVE); return }
+        }
         else if (code == edge || framePending) return
         markMoved(code)
         val t = SystemClock.uptimeMillis()
@@ -208,6 +269,10 @@ class MainActivity : ComponentActivity() {
 
     private fun stopRepeat() { repeater?.let { main.removeCallbacks(it) }; repeater = null }
 
+    /** Buttons from a gamepad, remote or D-pad; not the on-screen keyboard or the volume keys. */
+    private fun isPad(e: KeyEvent) = KeyEvent.isGamepadButton(e.keyCode) || dirIndex(e.keyCode) >= 0 ||
+        e.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || e.isFromSource(InputDevice.SOURCE_GAMEPAD)
+
     private fun dirIndex(code: Int) = when (code) {
         KeyEvent.KEYCODE_DPAD_UP -> 0; KeyEvent.KEYCODE_DPAD_DOWN -> 1
         KeyEvent.KEYCODE_DPAD_LEFT -> 2; KeyEvent.KEYCODE_DPAD_RIGHT -> 3
@@ -230,6 +295,12 @@ class MainActivity : ComponentActivity() {
         // Leaving the app (or starting a game): give the bottom screen back, e.g. to a DS emulator.
         if (!isChangingConfigurations) com.vaultview.app.ui.DeckController.hide()
         super.onStop()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Moved to the other screen, or a screen changed size: put the deck where it now belongs.
+        com.vaultview.app.ui.DeckController.settle()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

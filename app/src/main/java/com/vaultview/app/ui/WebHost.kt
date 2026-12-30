@@ -11,6 +11,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
+import com.vaultview.app.data.DownloadGuard
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,8 @@ object WebHost {
         fun onFormDownload(url: String, method: String, fieldsJson: String)
         fun onFileDownload(url: String, userAgent: String?)
         fun onExternalLink(url: String)
+        /** The page tried to send itself somewhere that isn't vimm.net. */
+        fun onBlocked(host: String)
     }
 
     private var listener: Listener? = null
@@ -95,10 +98,13 @@ object WebHost {
                 listener?.onPageFinished(view)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // Only vimm.net itself may take over the page. An injected redirect elsewhere is stopped here,
+                // and never handed to the browser on its own.
                 val host = request.url.host.orEmpty()
-                val ours = host.endsWith("vimm.net") || host.endsWith("cloudflare.com")
-                if (!ours && request.isForMainFrame) { listener?.onExternalLink(request.url.toString()); return true }
-                return false
+                val ours = DownloadGuard.isVimm(host) || host == "challenges.cloudflare.com"
+                if (ours || !request.isForMainFrame) return false
+                if (showing && request.hasGesture()) listener?.onExternalLink(request.url.toString()) else listener?.onBlocked(host)
+                return true
             }
         }
     }

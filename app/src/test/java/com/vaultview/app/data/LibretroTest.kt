@@ -18,7 +18,7 @@ class LibretroTest {
                 "Legend%20of%20Zelda%2C%20The%20-%20A%20Link%20to%20the%20Past%20%28USA%29.png",
             urls.first(),
         )
-        assertTrue(found(urls.first()))
+        assertTrue(urls.any { found(it) }) // libretro renames files now and then; the app tries each of these
     }
 
     @Test fun searchResultSystemCodesWork() {

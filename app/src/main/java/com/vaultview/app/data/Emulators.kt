@@ -94,6 +94,7 @@ object Emulators {
         "Wii" to listOf("Dolphin" to "dolphin"),
         "WiiWare" to listOf("Dolphin" to "dolphin"),
         "3DS" to listOf("Citra" to "citra"),
+        "3DO" to listOf("Opera" to "opera"),
         "Atari2600" to listOf("Stella" to "stella2014"),
         "Atari5200" to listOf("a5200" to "a5200"),
         "Atari7800" to listOf("ProSystem" to "prosystem"),

@@ -1,48 +1,38 @@
 package com.vaultview.app.ui
 
+import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import com.vaultview.app.R
-import com.vaultview.app.Sfx
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -50,342 +40,244 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.vaultview.app.data.DownloadState
+import com.vaultview.app.Controls
+import com.vaultview.app.R
+import com.vaultview.app.Sfx
+import com.vaultview.app.data.CrashLog
 import com.vaultview.app.data.Downloads
 import com.vaultview.app.data.Game
+import com.vaultview.app.data.Library
+import com.vaultview.app.data.LibraryGame
+import com.vaultview.app.data.Playtime
+import com.vaultview.app.data.Settings
 import com.vaultview.app.data.Updater
 import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
-    Tab("home", "Browse", BrowseIcon),
-    Tab("library", "Library", LibraryIcon),
-    Tab("saved", "Saved", Icons.Filled.Favorite),
-    Tab("downloads", "Downloads", DownloadIcon),
-    Tab("settings", "Settings", Icons.Filled.Settings),
+    Tab("home", "Browse", BrowseIcon), Tab("library", "Library", LibraryIcon), Tab("saved", "Saved", Icons.Filled.Favorite),
+    Tab("downloads", "Downloads", DownloadIcon), Tab("settings", "Settings", Icons.Filled.Settings),
 )
 
 fun gameRoute(g: Game) = "game/${g.id}?title=${Uri.encode(g.title)}&system=${Uri.encode(g.system ?: "")}"
 
+/** The game played most recently, if it's still in the ROMs folder. */
+fun lastPlayed(): LibraryGame? = Library.games.mapNotNull { g -> Playtime.of(g)?.let { g to it.lastPlayed } }.maxByOrNull { it.second }?.first
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun VaultRoot() {
+    // Opened with buttons (from a launcher or frontend): the highlight should be ready from the start.
+    val root = androidx.compose.ui.platform.LocalView.current
+    remember { if (!root.isInTouchMode) Controls.usingController = true; true }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    var selected by remember { mutableStateOf<Game?>(null) }
-    var owned by remember { mutableStateOf<com.vaultview.app.data.LibraryGame?>(null) }
+    var owned by remember { mutableStateOf<LibraryGame?>(null) }
     var rolling by remember { mutableStateOf(false) }
-    // Start: bring up the game you played last, with Play ready.
-    LaunchedEffect(com.vaultview.app.Controls.startPresses) {
-        if (com.vaultview.app.Controls.startPresses == 0) return@LaunchedEffect
-        com.vaultview.app.data.Library.games
-            .mapNotNull { g -> com.vaultview.app.data.Playtime.of(g)?.let { g to it.lastPlayed } }
-            .maxByOrNull { it.second }?.first?.let { owned = it }
-    }
-    val onGame: (Game) -> Unit = { Sfx.tap(Sfx.Cue.SELECT); selected = it }
-    // Tapping the logo switches the first tab between the Vault and Ports.
     var ports by rememberSaveable { mutableStateOf(false) }
-    val shownTabs = if (ports) listOf(Tab("ports", "Ports", PortsIcon)) + tabs.drop(1) else tabs
-    fun switchMode() {
-        Sfx.tap(Sfx.Cue.SELECT)
-        ports = !ports
-        nav.navigate(if (ports) "ports" else "home") {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
+    val context = LocalContext.current
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp > config.screenHeightDp
 
-    val appContext = LocalContext.current
+    // Start: bring up the game you played last, with Play ready.
+    LaunchedEffect(Controls.startPresses) { if (Controls.startPresses > 0) lastPlayed()?.let { owned = it } }
     LaunchedEffect(Unit) { Updater.check(quiet = true) }
-    // Read the ROMs folder early so Continue playing and the Library are ready.
-    LaunchedEffect(com.vaultview.app.data.Settings.folderUri) {
-        if (com.vaultview.app.data.Library.needsRescan()) com.vaultview.app.data.Library.scan(appContext)
-    }
+    // Read the ROMs folder early so Keep playing and the Library are ready.
+    LaunchedEffect(Settings.folderUri) { if (Library.needsRescan()) Library.scan(context) }
 
-    // Only changes when a download starts or ends, not on every progress tick, so the menu doesn't redraw constantly.
-    val activeDownloads by remember { derivedStateOf { Downloads.items.count { it.active } } }
-    fun isActive(t: Tab) = route?.substringBefore('/')?.substringBefore('?') == t.route ||
-        ((t.route == "home" || t.route == "ports") && (route?.startsWith("system/") == true || route?.startsWith("game/") == true || route == "search"))
-    fun go(t: Tab) = nav.navigate(t.route) {
+    val shownTabs = if (ports) listOf(Tab("ports", "Ports", PortsIcon)) + tabs.drop(1) else tabs
+    val deep = route?.startsWith("system/") == true || route?.startsWith("game/") == true || route == "search"
+    fun isActive(t: Tab) = route == t.route || (deep && t == shownTabs[0])
+    fun to(r: String) = nav.navigate(r) {
         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
+        launchSingleTop = true; restoreState = true
     }
-    // Second screen (AYN Thor): what's showing, and what its buttons do.
+    fun closePanels() { Nav.panels.toList().asReversed().forEach { it.dismiss() } }
+    fun mode(p: Boolean) { if (p != ports) { ports = p; closePanels(); to(if (p) "ports" else "home") } }
+    val onGame: (Game) -> Unit = { Sfx.tap(Sfx.Cue.SELECT); nav.navigate(gameRoute(it)) { launchSingleTop = true } }
+    // Only changes when a download starts or ends, not on every progress tick.
+    val active by remember { derivedStateOf { Downloads.items.count { it.active } } }
+
     SideEffect {
-        Deck.route = route
+        // The gamepad's other buttons.
+        Controls.onY = { if (ports || Nav.panels.isNotEmpty() || route == "search") false else { nav.navigate("search"); true } }
+        Controls.onX = { if (ports || Nav.panels.isNotEmpty()) false else { rolling = true; true } }
+        Controls.onTab = { d ->
+            if (Nav.panels.isNotEmpty()) false else {
+                val at = shownTabs.indexOfFirst { isActive(it) }.coerceAtLeast(0)
+                to(shownTabs[(at + d + shownTabs.size) % shownTabs.size].route); true
+            }
+        }
+        // The second screen's buttons.
         Deck.ports = ports
-        Deck.onBack = { if (selected != null) selected = null else nav.popBackStack() }
-        Deck.onSearch = { if (!ports) nav.navigate("search") }
-        Deck.onSurprise = { rolling = true }
-        Deck.onSwitch = { switchMode() }
-        Deck.onTab = { r -> (shownTabs.firstOrNull { it.route == r } ?: tabs.firstOrNull { it.route == r })?.let { go(it) } }
+        Deck.onBack = { Nav.panels.lastOrNull()?.dismiss?.invoke() ?: if (WebHost.showing) (context as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed() else nav.popBackStack().let { } }
+        Deck.onSearch = { closePanels(); nav.navigate("search") { launchSingleTop = true } }
+        Deck.onSurprise = { closePanels(); rolling = true }
+        Deck.onMode = { mode(it) }
+        Deck.onTab = { r -> closePanels(); to(r) }
+        Deck.onResume = { closePanels(); lastPlayed()?.let { owned = it } }
     }
 
-    CrashReportDialog()
-    CompositionLocalProvider(LocalWide provides wide) {
-        if (wide) {
-            Surface(color = Bg, contentColor = MaterialTheme.colorScheme.onBackground) {
-            // safeDrawing: nothing when the bars are hidden (fullscreen), the bars' space when they're shown.
-            Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-                NavigationRail(
-                    containerColor = Color.Transparent,
-                    modifier = Modifier.fillMaxHeight()
-                        .background(Brush.verticalGradient(if (ports) listOf(PortsTop, VimmNavy) else listOf(VimmMaroon, VimmMaroonDeep)))
-                        .drawBehind { drawRect((if (ports) Accent else VimmRed).copy(alpha = 0.6f), topLeft = Offset(size.width - 2.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height)) },
-                ) {
-                    Spacer(Modifier.height(6.dp))
-                    ModeSwitch(ports) { switchMode() }
-                    Spacer(Modifier.weight(1f).heightIn(min = 6.dp))
-                    shownTabs.forEach { t ->
-                        NavigationRailItem(
-                            selected = isActive(t), onClick = { Sfx.tap(Sfx.Cue.SELECT); go(t) },
-                            icon = { TabIcon(t, activeDownloads, isActive(t)) },
-                            label = { Text(t.label, maxLines = 1, fontWeight = FontWeight.Bold) },
-                            colors = vimmRailColors(),
-                            modifier = Modifier.focusGlow(),
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                }
-                Column(Modifier.weight(1f)) {
+    SideEffect { Nav.railShown = wide }
+    val content = remember { FocusRequester() }
+    DisposableEffect(Unit) { Nav.content = content; onDispose { Nav.content = null } }
+    // After changing screens with a controller, make sure the highlight is on the new screen. Most pick
+    // their own starting point; this catches the ones still loading or empty.
+    var inContent by remember { mutableStateOf(false) }
+    LaunchedEffect(entry?.id) {
+        if (!Controls.usingController) return@LaunchedEffect
+        kotlinx.coroutines.delay(280)
+        if (!inContent && Nav.panels.isEmpty() && Controls.usingController) runCatching { content.requestFocus() }
+    }
+
+    CompositionLocalProvider(LocalWide provides wide, LocalContentColor provides Ink) {
+        Box(Modifier.fillMaxSize().background(Bg).onFocusChanged { Nav.hasFocus = it.hasFocus }) {
+            val screens: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
                     UpdateBanner()
-                    Box(Modifier.weight(1f)) {
-                        // The one vimm.net page, under every screen (64dp leaves the game page's top bar clear).
-                        WebHost.Host(Modifier.fillMaxSize().padding(top = 64.dp))
+                    Box(Modifier.weight(1f).onFocusChanged { inContent = it.hasFocus }.focusRequester(content).focusProperties { enter = { Nav.enter() } }.focusGroup()) {
+                        // The one vimm.net page, under every screen (56dp leaves the game page's top bar clear).
+                        WebHost.Host(Modifier.fillMaxSize().padding(top = 56.dp))
                         Host(nav, ports, onGame, { owned = it }, { rolling = true }, Modifier.fillMaxSize())
                     }
                 }
             }
-            }
-        } else {
-            Scaffold(
-                containerColor = Bg,
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = Color.Transparent,
-                        modifier = Modifier.background(Brush.verticalGradient(listOf(VimmMaroon, VimmMaroonDeep))),
-                    ) {
-                        tabs.forEach { t ->
-                            NavigationBarItem(
-                                colors = vimmBarColors(),
-                                selected = isActive(t), onClick = { Sfx.tap(Sfx.Cue.SELECT); go(t) },
-                                icon = { TabIcon(t, activeDownloads, isActive(t)) },
-                                label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-                },
-            ) { pad ->
-                Column(Modifier.padding(pad)) {
-                    UpdateBanner()
-                    Box(Modifier.weight(1f)) {
-                        // The one vimm.net page, under every screen (64dp leaves the game page's top bar clear).
-                        WebHost.Host(Modifier.fillMaxSize().padding(top = 64.dp))
-                        Host(nav, ports, onGame, { owned = it }, { rolling = true }, Modifier.fillMaxSize())
-                    }
+            if (wide) Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f)) {
+                    Rail(ports, { mode(it) }, shownTabs, ::isActive, active) { Sfx.tap(Sfx.Cue.SELECT); to(it.route) }
+                    screens(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing))
+                }
+                if (Settings.hints && Controls.usingController) Hints(route, ports)
+            } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                screens(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().background(if (ports) VimmNavy else VimmMaroon)) {
+                    shownTabs.forEach { t -> RailTab(t, isActive(t), active, Modifier.weight(1f)) { Sfx.tap(Sfx.Cue.SELECT); to(t.route) } }
+                    RailTab(if (ports) Tab("", "Vault", BrowseIcon) else Tab("", "Ports", PortsIcon), false, 0, Modifier.weight(1f)) { mode(!ports) }
                 }
             }
-        }
 
-        selected?.let { g ->
-            GameSheet(g, onDismiss = { selected = null }, onGet = { Sfx.tap(Sfx.Cue.SELECT); selected = null; nav.navigate(gameRoute(g)) })
-        }
-        if (rolling) RandomSheet(
-            onDismiss = { rolling = false },
-            onGame = { selected = it },
-            onOwned = { owned = it },
-        )
-        owned?.let { g ->
-            LibrarySheet(g, onDismiss = { owned = null }, onVimm = { id ->
-                owned = null; nav.navigate(gameRoute(Game(id, g.title, g.system?.name)))
-            })
+            if (rolling) RandomSheet({ rolling = false }, onGame, { owned = it })
+            owned?.let { g -> LibraryPanel(g, { owned = null }) { id -> owned = null; onGame(Game(id, g.title, g.system?.name)) } }
+            CrashReport()
+            PanelHost()
+            if (Settings.expIdle) IdleShow(onGame)
         }
     }
 }
 
 @Composable
-private fun Host(nav: NavHostController, ports: Boolean, onGame: (Game) -> Unit, onOwned: (com.vaultview.app.data.LibraryGame) -> Unit, onRandom: () -> Unit, modifier: Modifier) {
-    // Tabs cross-fade; drilling into a system or game slides in from the right.
-    val ease = tween<Float>(320, easing = FastOutSlowInEasing)
-    fun deep(route: String?) = route?.startsWith("system/") == true || route?.startsWith("game/") == true || route == "search"
-    NavHost(
-        nav, startDestination = "home", modifier = modifier,
-        enterTransition = {
-            if (deep(targetState.destination.route)) fadeIn(ease) + slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 6 }
-            else fadeIn(tween(220, delayMillis = 60))
-        },
-        exitTransition = {
-            if (deep(targetState.destination.route)) fadeOut(tween(200)) + scaleOut(tween(320), targetScale = 0.97f)
-            else fadeOut(tween(160))
-        },
-        popEnterTransition = {
-            if (deep(initialState.destination.route)) fadeIn(ease) + scaleIn(tween(320), initialScale = 0.97f)
-            else fadeIn(tween(220, delayMillis = 60))
-        },
-        popExitTransition = {
-            if (deep(initialState.destination.route)) fadeOut(tween(200)) + slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 6 }
-            else fadeOut(tween(160))
-        },
-    ) {
-        composable("home") {
-            HomeScreen(
-                onSystem = { Sfx.tap(Sfx.Cue.SELECT); nav.navigate("system/$it") }, onGame = onGame,
-                onSearch = { Sfx.tap(Sfx.Cue.SELECT); nav.navigate("search") },
-                onOwned = { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) },
-                onRandom = { Sfx.tap(Sfx.Cue.SELECT); onRandom() },
-            )
-        }
-        composable("system/{code}") { e ->
-            SystemScreen(e.arguments?.getString("code").orEmpty(), onBack = { nav.popBackStack() }, onGame = onGame)
-        }
-        composable("ports") { PortsScreen(onGame) }
-        composable("search") { SearchScreen(onGame, onBack = { nav.popBackStack() }) }
-        composable("library") {
-            // In Ports mode the Library is your installed ports; in the Vault it's your ROMs folder.
-            if (ports) PortsLibraryScreen(onGame) else LibraryScreen(onOpen = { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) })
-        }
-        composable("saved") { SavedScreen(onGame) }
-        composable("downloads") { DownloadsScreen(onGame, onOwned = { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) }) }
-        composable("settings") { SettingsScreen() }
-        composable("game/{id}?title={title}&system={system}") { e ->
-            GameScreen(
-                id = e.arguments?.getString("id")?.toIntOrNull() ?: 0,
-                title = e.arguments?.getString("title").orEmpty(),
-                system = e.arguments?.getString("system")?.ifBlank { null },
-                onBack = { nav.popBackStack() },
-                onShowDownloads = { nav.navigate("downloads") },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TabIcon(t: Tab, activeDownloads: Int, selected: Boolean = false) {
-    // The selected tab's icon pops slightly larger.
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        if (selected) 1.15f else 1f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
-        label = "tab",
-    )
-    Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) { TabIconInner(t, activeDownloads) }
-}
-
-@Composable
-private fun TabIconInner(t: Tab, activeDownloads: Int) {
-    if (t.route == "downloads" && activeDownloads > 0) {
-        BadgedBox(badge = { Badge { Text("$activeDownloads") } }) { Icon(t.icon, null) }
-    } else if (t.route == "settings" && Updater.available != null) {
-        BadgedBox(badge = { Badge() }) { Icon(t.icon, null) }
-    } else Icon(t.icon, null)
-}
-
-private val PortsTop = Color(0xFF0B1A5C)
-
-/** The Vimm's Lair logo, which also flips between the Vault and Ports. */
-@Composable
-private fun ModeSwitch(ports: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+private fun Rail(ports: Boolean, onMode: (Boolean) -> Unit, shown: List<Tab>, isActive: (Tab) -> Boolean, active: Int, go: (Tab) -> Unit) {
     Column(
-        Modifier.focusRing(shape, 1.05f).clip(shape).clickable(onClickLabel = if (ports) "Switch to the Vault" else "Switch to Ports", onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.width(88.dp).fillMaxHeight().background(if (ports) VimmNavy else VimmMaroon).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).focusGroup(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(
-            painter = painterResource(R.drawable.vimm_logo),
-            contentDescription = "Vimm's Lair",
-            modifier = Modifier.size(40.dp).shadow(10.dp, CircleShape, ambientColor = if (ports) Accent else VimmRed, spotColor = if (ports) Accent else VimmRed),
-        )
-        Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(SwapIcon, null, Modifier.size(12.dp), tint = VimmSilver)
-            Spacer(Modifier.width(3.dp))
-            Text(if (ports) "PORTS" else "VAULT", color = VimmTitle, fontWeight = FontWeight.Black,
-                style = MaterialTheme.typography.labelSmall, letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp))
+        Image(painterResource(R.drawable.vimm_logo), "Vimm's Lair", Modifier.padding(top = 10.dp, bottom = 8.dp).size(38.dp))
+        ModeRow("Vault", !ports) { onMode(false) }
+        ModeRow("Ports", ports) { onMode(true) }
+        Spacer(Modifier.weight(1f))
+        shown.forEach { t -> RailTab(t, isActive(t), active, if (isActive(t)) Modifier.fillMaxWidth().focusRequester(Nav.rail) else Modifier.fillMaxWidth()) { go(t) } }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun ModeRow(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.width(66.dp).height(28.dp).focusRing(rail = true).clip(Corner).background(if (on) Ink else Color.Transparent).clickable { Sfx.tap(Sfx.Cue.SELECT); onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = MaterialTheme.typography.titleSmall, color = if (on) Color(0xFF1B1804) else Color.White.copy(alpha = 0.75f)) }
+}
+
+@Composable
+private fun RailTab(t: Tab, on: Boolean, active: Int, modifier: Modifier, onClick: () -> Unit) {
+    val badge = if (t.route == "downloads" && active > 0) "$active" else if (t.route == "settings" && Updater.available != null) "1" else null
+    Box(modifier.padding(horizontal = 4.dp).height(50.dp).focusRing(rail = true).clip(Corner).background(if (on) Color.Black.copy(alpha = 0.32f) else Color.Transparent).clickable(onClick = onClick)) {
+        val tint = if (on) Accent else Color.White.copy(alpha = 0.85f)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(t.icon, null, Modifier.size(21.dp), tint = tint)
+            Text(t.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+        }
+        if (badge != null) Text(badge, color = Color(0xFF1B1804), style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(Accent, Corner).padding(horizontal = 5.dp))
+    }
+}
+
+/** What the buttons do right now, while a controller is in use. */
+@Composable
+private fun Hints(route: String?, ports: Boolean) {
+    val panel = Nav.panels.isNotEmpty()
+    Row(Modifier.fillMaxWidth().height(26.dp).background(Panel).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Hint("A", "Select"); Hint("B", if (panel) "Close" else "Back")
+        if (!panel) {
+            if (!ports) { if (route != "search") Hint("Y", "Search"); Hint("X", "Surprise me") }
+            Hint("L1 R1", "Tabs")
+            if (route?.startsWith("system/") == true) Hint("L2 R2", "Letters") else if (route == "library" && !ports) Hint("L2 R2", "Sections")
+            if (Playtime.records.isNotEmpty()) Hint("Start", "Last game")
         }
     }
 }
 
-/** Navy pill with a white edge for the selected tab, like the site's rounded panels; silver text otherwise. */
 @Composable
-private fun vimmRailColors() = NavigationRailItemDefaults.colors(
-    selectedIconColor = Color.White, selectedTextColor = VimmTitle,
-    unselectedIconColor = VimmSilver, unselectedTextColor = VimmSilver,
-    indicatorColor = VimmNavy,
-)
+private fun Hint(button: String, does: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(button, style = MaterialTheme.typography.labelSmall, color = Ink, modifier = Modifier.border(1.dp, Muted, Corner).padding(horizontal = 5.dp))
+    Text(does, style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(start = 6.dp))
+}
 
 @Composable
-private fun vimmBarColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = Color.White, selectedTextColor = VimmTitle,
-    unselectedIconColor = VimmSilver, unselectedTextColor = VimmSilver,
-    indicatorColor = VimmNavy,
-)
+private fun Host(nav: NavHostController, ports: Boolean, onGame: (Game) -> Unit, onOwned: (LibraryGame) -> Unit, onRandom: () -> Unit, modifier: Modifier) {
+    NavHost(nav, startDestination = "home", modifier = modifier,
+        enterTransition = { fadeIn(tween(110)) }, exitTransition = { fadeOut(tween(70)) }, popEnterTransition = { fadeIn(tween(110)) }, popExitTransition = { fadeOut(tween(70)) }) {
+        composable("home") {
+            HomeScreen({ Sfx.tap(Sfx.Cue.SELECT); nav.navigate("system/$it") }, onGame, { Sfx.tap(Sfx.Cue.SELECT); nav.navigate("search") },
+                { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) }, { Sfx.tap(Sfx.Cue.SELECT); onRandom() })
+        }
+        composable("system/{code}") { e -> SystemScreen(e.arguments?.getString("code").orEmpty(), { nav.popBackStack() }, onGame) }
+        composable("ports") { PortsScreen(onGame) }
+        composable("search") { SearchScreen(onGame) { nav.popBackStack() } }
+        composable("library") {
+            // In Ports mode the Library is your installed ports; in the Vault it's your ROMs folder.
+            if (ports) PortsLibraryScreen(onGame) else LibraryScreen { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) }
+        }
+        composable("saved") { SavedScreen(onGame) }
+        composable("downloads") { DownloadsScreen(onGame) { Sfx.tap(Sfx.Cue.SELECT); onOwned(it) } }
+        composable("settings") { SettingsScreen() }
+        composable("game/{id}?title={title}&system={system}") { e ->
+            GameScreen(e.arguments?.getString("id")?.toIntOrNull() ?: 0, e.arguments?.getString("title").orEmpty(),
+                e.arguments?.getString("system")?.ifBlank { null }, { nav.popBackStack() }, { nav.navigate("downloads") })
+        }
+    }
+}
 
 @Composable
 private fun UpdateBanner() {
-    AnimatedVisibility(Updater.available != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-        UpdateBannerContent()
-    }
-}
-
-@Composable
-private fun UpdateBannerContent() {
     val rel = Updater.available ?: return
-    val ctx = LocalContext.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Surface(color = VimmNavy, modifier = Modifier.fillMaxWidth().drawBehind {
-        drawRect(VimmRed.copy(alpha = 0.7f), topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
-    }) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Update ready: ${rel.name}", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            if (Updater.busy) Text("${(Updater.progress * 100).toInt()}%", color = Muted)
-            else Button(onClick = { scope.launch { Updater.install(ctx) } }) { Text("Install") }
-        }
+    Row(Modifier.fillMaxWidth().background(PanelHi).padding(start = 18.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${rel.name} is ready", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        ToolButton(if (Updater.busy) "${(Updater.progress * 100).toInt()}%" else "Install", { scope.launch { Updater.install(context) } }, enabled = !Updater.busy, height = 34.dp)
     }
 }
 
-
-
-
-/** After a crash: offer to share the saved report, and switch off the second screen if it was involved. */
+/** After a crash: offer to share the saved report. */
 @Composable
-fun CrashReportDialog() {
+private fun CrashReport() {
     val context = LocalContext.current
-    var report by remember { mutableStateOf(com.vaultview.app.data.CrashLog.pending()) }
-    val withDeck = remember { com.vaultview.app.data.CrashLog.crashedWithDeck() }
-    LaunchedEffect(Unit) {
-        // A crash while the bottom-screen deck was up: start without it so the app stays usable.
-        if (withDeck && com.vaultview.app.data.Settings.secondScreen) com.vaultview.app.data.Settings.updateSecondScreen(false)
-    }
+    var report by remember { mutableStateOf(CrashLog.pending()) }
+    val withDeck = remember { CrashLog.crashedWithDeck() }
     val text = report ?: return
-    fun close() { com.vaultview.app.data.CrashLog.clear(); report = null }
-    AlertDialog(
-        onDismissRequest = { close() },
-        containerColor = Panel,
-        title = { Text("VaultView closed unexpectedly") },
-        text = {
-            Text(
-                "A crash report was saved on this device. Sharing it (to Discord, email, notes…) shows exactly what went wrong." +
-                    if (withDeck) "\n\nThe bottom-screen deck was on when it happened, so it's switched off for now. You can turn it back on in Settings › Second screen." else "",
-            )
-        },
-        confirmButton = {
-            Button(onClick = {
-                runCatching {
-                    context.startActivity(android.content.Intent.createChooser(
-                        android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(android.content.Intent.EXTRA_SUBJECT, "VaultView crash report")
-                            .putExtra(android.content.Intent.EXTRA_TEXT, text),
-                        "Share crash report",
-                    ))
-                }
-                close()
-            }, shape = RoundedCornerShape(10.dp)) { Text("Share report") }
-        },
-        dismissButton = { TextButton(onClick = { close() }) { Text("Dismiss") } },
-    )
+    fun close() { CrashLog.clear(); report = null }
+    SidePanel(::close, "VaultView closed unexpectedly") {
+        Text("What went wrong was saved on this device. Share it and it can be fixed." +
+            if (withDeck) "\n\nThe second screen was in use, so it's off for now. Turn it back on in Settings, Screen and controls." else "", style = MaterialTheme.typography.bodyLarge)
+        MainButton("Share the report", {
+            runCatching {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "VaultView crash report").putExtra(Intent.EXTRA_TEXT, text), "Share crash report"))
+            }
+            close()
+        }, Modifier.padding(top = 18.dp).initialFocus())
+    }
 }

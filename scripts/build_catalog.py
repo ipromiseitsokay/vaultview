@@ -11,7 +11,7 @@ import gzip, html, json, re, sys, time, urllib.error, urllib.request
 SYSTEMS = ["NES", "SNES", "N64", "GameCube", "Wii", "WiiWare", "WiiU", "GB", "VB", "GBC", "GBA", "DS", "3DS",
            "PS1", "PS2", "PS3", "PSP", "SMS", "Genesis", "SegaCD", "32X", "Saturn", "Dreamcast", "GG",
            "Xbox", "Xbox360", "X360-D", "Atari2600", "Atari5200", "Atari7800", "Jaguar", "JaguarCD", "Lynx",
-           "TG16", "TGCD", "CDi"]
+           "TG16", "TGCD", "CDi", "3DO", "DSi", "N3DS"]
 SECTIONS = ["#"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
 UA = "VaultView-catalog/1.0 (+https://github.com/ipromiseitsokay/vaultview)"
 PAUSE = 2.0  # seconds between requests

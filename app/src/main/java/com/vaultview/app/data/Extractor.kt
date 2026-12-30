@@ -22,11 +22,16 @@ object Extractor {
         sink: FileSink,
         onProgress: (Float) -> Unit = {},
         isCancelled: () -> Boolean = { false },
+        crcs: MutableCollection<Long>? = null,
     ): List<String> {
+        // Every file is checked as it's written: programs never reach the ROMs folder.
+        val sink = FileSink { path -> DownloadGuard.watch(path) { sink.create(path) }.let { if (crcs == null) it else CrcStream(it, path, crcs) } }
         if (NativeExtractor.available) {
             try {
                 return NativeExtractor.extract(archive, sink, onProgress, isCancelled)
             } catch (e: InterruptedException) {
+                throw e
+            } catch (e: BlockedDownload) {
                 throw e
             } catch (e: Throwable) {
                 // Fall through to the Java unpacker; it overwrites anything half-written.
@@ -42,10 +47,10 @@ object Extractor {
         sink: FileSink,
         onProgress: (Float) -> Unit = {},
         isCancelled: () -> Boolean = { false },
-    ): List<String> = when {
-        archive.name.endsWith(".zip", true) -> extractZip(archive, sink, onProgress, isCancelled)
-        archive.name.endsWith(".7z", true) -> extract7z(archive, sink, onProgress, isCancelled)
-        else -> throw IOException("Not an archive: ${archive.name}")
+    ): List<String> = when (DownloadGuard.archiveKind(archive)) { // by contents, not by name
+        DownloadGuard.Kind.ZIP -> extractZip(archive, sink, onProgress, isCancelled)
+        DownloadGuard.Kind.SEVEN_ZIP -> extract7z(archive, sink, onProgress, isCancelled)
+        else -> throw IOException("This isn't a .zip or .7z archive")
     }
 
     /** Drops "..", ".", drive letters and empty segments so entries can't escape the folder. */
@@ -58,6 +63,7 @@ object Extractor {
         val written = mutableListOf<String>()
         ZipFile(archive).use { zip ->
             val entries = zip.entries().toList().filter { !it.isDirectory }
+            DownloadGuard.checkEntries(entries.map { it.name })
             val total = entries.sumOf { it.size.coerceAtLeast(0) }.coerceAtLeast(1)
             var done = 0L
             for (e in entries) {
@@ -74,6 +80,7 @@ object Extractor {
     private fun extract7z(archive: File, sink: FileSink, onProgress: (Float) -> Unit, isCancelled: () -> Boolean): List<String> {
         val written = mutableListOf<String>()
         SevenZFile.builder().setFile(archive).get().use { sz ->
+            DownloadGuard.checkEntries(sz.entries.filter { !it.isDirectory }.map { it.name })
             val total = sz.entries.filter { !it.isDirectory }.sumOf { it.size }.coerceAtLeast(1)
             var done = 0L
             var entry = sz.nextEntry
@@ -115,4 +122,18 @@ object Extractor {
         }
         return done
     }
+}
+
+/** Notes each file's CRC-32 as it goes by (and, for .nes files, the CRC without the 16-byte header). */
+private class CrcStream(private val out: OutputStream, path: String, private val into: MutableCollection<Long>) : OutputStream() {
+    private val crc = java.util.zip.CRC32()
+    private val bare = if (path.endsWith(".nes", true)) java.util.zip.CRC32() else null
+    private var skip = 16
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len); crc.update(b, off, len)
+        if (bare != null) { val s = minOf(skip, len); skip -= s; bare.update(b, off + s, len - s) }
+    }
+    override fun flush() = out.flush()
+    override fun close() { out.close(); into += crc.value; bare?.let { into += it.value } }
 }

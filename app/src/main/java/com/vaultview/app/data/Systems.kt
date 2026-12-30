@@ -10,6 +10,7 @@ enum class Brand(val label: String, val color: Color) {
     ATARI("Atari", Color(0xFFD9411E)),
     NEC("NEC", Color(0xFFF07C00)),
     PHILIPS("Philips", Color(0xFF7A5CD6)),
+    PANASONIC("3DO", Color(0xFFB8860B)),
 }
 
 data class GameSystem(
@@ -20,6 +21,9 @@ data class GameSystem(
     val handheld: Boolean = false,
     val folder: String = code.lowercase(), // ES-DE / RetroArch-style ROM folder name
 ) {
+    /** Width over height of this system's boxes, so covers fill their space without cropping or filler. */
+    val boxShape: Float get() = Systems.boxShapes[code] ?: 0.72f
+
     /** Folder name on thumbnails.libretro.com, used to fill in missing box art. */
     val libretro: String? get() = Systems.libretroNames[code]
 }
@@ -38,7 +42,9 @@ object Systems {
         GameSystem("GBC", "Game Boy Color", Brand.NINTENDO, 1998, handheld = true, folder = "gbc"),
         GameSystem("GBA", "Game Boy Advance", Brand.NINTENDO, 2001, handheld = true, folder = "gba"),
         GameSystem("DS", "Nintendo DS", Brand.NINTENDO, 2004, handheld = true, folder = "nds"),
+        GameSystem("DSi", "Nintendo DSi", Brand.NINTENDO, 2008, handheld = true, folder = "nds"),
         GameSystem("3DS", "Nintendo 3DS", Brand.NINTENDO, 2011, handheld = true, folder = "n3ds"),
+        GameSystem("N3DS", "New Nintendo 3DS", Brand.NINTENDO, 2014, handheld = true, folder = "n3ds"),
 
         GameSystem("PS1", "PlayStation", Brand.SONY, 1994, folder = "psx"),
         GameSystem("PS2", "PlayStation 2", Brand.SONY, 2000, folder = "ps2"),
@@ -68,6 +74,15 @@ object Systems {
         GameSystem("TGCD", "TurboGrafx-CD", Brand.NEC, 1988, folder = "tg-cd"),
 
         GameSystem("CDi", "CD-i", Brand.PHILIPS, 1991, folder = "cdimono1"),
+        GameSystem("3DO", "3DO", Brand.PANASONIC, 1993, folder = "3do"),
+    )
+
+    /** Measured from the art vimm.net serves (width / height). Anything missing is a tall case, 0.72. */
+    val boxShapes = mapOf(
+        "NES" to 0.7f, "SNES" to 1.44f, "N64" to 1.44f, "WiiU" to 0.86f, "GB" to 1f, "GBC" to 1f, "GBA" to 1f, "VB" to 1.12f,
+        "DS" to 1.12f, "DSi" to 1.12f, "3DS" to 1.12f, "N3DS" to 1.12f, "PS1" to 1f, "PS3" to 0.86f, "PSP" to 0.58f,
+        "SegaCD" to 0.61f, "Saturn" to 0.6f, "Dreamcast" to 1f, "Lynx" to 0.82f, "TG16" to 1f, "TGCD" to 1f, "CDi" to 1f,
+        "3DO" to 0.6f, "WiiWare" to 1.4f, "X360-D" to 1.4f,
     )
 
     val libretroNames = mapOf(
@@ -75,7 +90,8 @@ object Systems {
         "N64" to "Nintendo - Nintendo 64", "GameCube" to "Nintendo - GameCube", "Wii" to "Nintendo - Wii",
         "WiiU" to "Nintendo - Wii U", "GB" to "Nintendo - Game Boy", "GBC" to "Nintendo - Game Boy Color",
         "GBA" to "Nintendo - Game Boy Advance", "DS" to "Nintendo - Nintendo DS", "3DS" to "Nintendo - Nintendo 3DS",
-        "VB" to "Nintendo - Virtual Boy", "PS1" to "Sony - PlayStation", "PS2" to "Sony - PlayStation 2",
+        "VB" to "Nintendo - Virtual Boy", "DSi" to "Nintendo - Nintendo DSi", "N3DS" to "Nintendo - Nintendo 3DS",
+        "3DO" to "The 3DO Company - 3DO", "PS1" to "Sony - PlayStation", "PS2" to "Sony - PlayStation 2",
         "PS3" to "Sony - PlayStation 3", "PSP" to "Sony - PlayStation Portable", "SMS" to "Sega - Master System - Mark III",
         "Genesis" to "Sega - Mega Drive - Genesis", "SegaCD" to "Sega - Mega-CD - Sega CD", "32X" to "Sega - 32X",
         "Saturn" to "Sega - Saturn", "Dreamcast" to "Sega - Dreamcast", "GG" to "Sega - Game Gear",
