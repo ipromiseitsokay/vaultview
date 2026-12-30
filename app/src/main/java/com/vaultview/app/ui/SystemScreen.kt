@@ -82,6 +82,9 @@ fun SystemScreen(code: String, onBack: () -> Unit, onGame: (Game) -> Unit) {
     val headerShown = rememberHeaderVisible(grid)
     var searching by rememberSaveable { mutableStateOf(false) }
 
+    // Results follow the typing, like the main search.
+    LaunchedEffect(query) { if (searching && query.isNotBlank()) { kotlinx.coroutines.delay(300); submitted = query.trim(); region = null } else if (searching) submitted = "" }
+
     Column(Modifier.fillMaxSize()) {
         if (headerShown || state !is Load.Ok) {
             ScreenTitle(sys.name, if (state is Load.Ok) "%,d games".format(shown.size) else "", onBack) {

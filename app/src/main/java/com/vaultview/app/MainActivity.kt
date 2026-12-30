@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.vaultview.app.ui.Nav
+import com.vaultview.app.ui.Typing
 import com.vaultview.app.ui.VaultRoot
 import com.vaultview.app.ui.VaultTheme
 import kotlin.math.abs
@@ -51,10 +52,11 @@ class MainActivity : ComponentActivity() {
 
     /** Sends one move to the UI. Returns false when nothing could take focus that way (an edge). */
     private fun step(down: KeyEvent): Boolean {
+        if (Typing.open) { Typing.move(down.keyCode); Sfx.key(Sfx.Cue.MOVE); return true }
         framePending = true
         android.view.Choreographer.getInstance().postFrameCallback(frameDone)
         val moved = super.dispatchKeyEvent(down)
-        if (moved) Sfx.key(Sfx.Cue.MOVE) else edge = down.keyCode
+        if (moved) { Nav.landing = false; Sfx.key(Sfx.Cue.MOVE) } else edge = down.keyCode
         return moved
     }
     private var lastPress = 0L                  // last A-type or B-type press
@@ -122,6 +124,7 @@ class MainActivity : ComponentActivity() {
         val code = event.keyCode
         val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         if (pressed && isPad(event) && Controls.onWake(code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_DPAD_CENTER)) { swallowUp += code; Controls.lastInput = SystemClock.uptimeMillis(); return true }
+        if (Typing.open) typingKey(event)?.let { return it }
         // Buttons with one job each. They work straight after a touch too.
         val action: (() -> Boolean)? = when (code) {
             KeyEvent.KEYCODE_BUTTON_START -> { { Controls.startPresses++; true } }
@@ -175,7 +178,7 @@ class MainActivity : ComponentActivity() {
             }
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (event.repeatCount > 0) return if (gamepad) true else super.dispatchKeyEvent(event)
+                    if (event.repeatCount > 0) return if (gamepad || Typing.open) true else super.dispatchKeyEvent(event)
                     val now = SystemClock.uptimeMillis()
                     if (kind == lastPressKind && code != lastPressCode && now - lastPress < 180) {
                         swallowUp += code
@@ -184,6 +187,11 @@ class MainActivity : ComponentActivity() {
                     lastPress = now; lastPressKind = kind; lastPressCode = code
                     // A right after a touch: show where the highlight is first, don't press something unseen.
                     if (isPad(event) && takeOver() && kind == 1) { swallowUp += code; Sfx.key(Sfx.Cue.MOVE); return true }
+                    if (Typing.open) {
+                        swallowUp += code
+                        if (kind == 2) { Typing.close(); Sfx.key(Sfx.Cue.BACK) } else { Typing.pressHighlighted(this); Sfx.key(Sfx.Cue.SELECT) }
+                        return true
+                    }
                     Sfx.key(if (kind == 1) Sfx.Cue.SELECT else Sfx.Cue.BACK)
                     if (gamepad) {
                         super.dispatchKeyEvent(KeyEvent(event.downTime, event.eventTime, KeyEvent.ACTION_DOWN, mapped, 0))
@@ -200,6 +208,27 @@ class MainActivity : ComponentActivity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Buttons with their own job while typing, and a real keyboard if one is attached. Null: not one of those. */
+    private fun typingKey(e: KeyEvent): Boolean? {
+        val down = e.action == KeyEvent.ACTION_DOWN
+        val first = down && e.repeatCount == 0
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_DEL -> if (down) Typing.delete()
+            KeyEvent.KEYCODE_BUTTON_Y -> if (first) Typing.type(" ")
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (first) Typing.done()
+            KeyEvent.KEYCODE_BUTTON_L2 -> if (first) Typing.toggleShift()
+            KeyEvent.KEYCODE_BUTTON_R2 -> if (first) Typing.toggleSymbols()
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1 -> {}
+            else -> {
+                if (isPad(e) || e.isCtrlPressed || e.unicodeChar < 32) return null
+                if (down) Typing.type(String(Character.toChars(e.unicodeChar)))
+                return true
+            }
+        }
+        if (first && isPad(e)) { takeOver(); Sfx.key(Sfx.Cue.MOVE) }
+        return true
     }
 
     /** D-pad hat and left stick, handled here so Android doesn't invent extra key presses. */

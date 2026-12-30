@@ -48,6 +48,8 @@ object Nav {
         val back = try { (if (panel != null) lastInPanel else lastOnScreen)?.take() == true } finally { entering = false }
         if (back) return true
         if (panel != null) return runCatching { panel.focus.requestFocus(); true }.getOrDefault(false)
+        // A tab was the last thing chosen (by touch, say): start there, not on the first game.
+        if (tabbed && exactly { rail.requestFocus() } && hasFocus) return true
         starts.asReversed().forEach { s -> if (exactly { s.requestFocus() } && hasFocus) return true }
         return runCatching { content?.requestFocus(); content != null }.getOrDefault(false)
     }
@@ -55,10 +57,25 @@ object Nav {
     /** The highlighted item on the main screen, and on the front-most panel. */
     internal var lastOnScreen: RingNode? = null
     internal var lastInPanel: RingNode? = null
+    /**
+     * Whether a screen may pull the highlight to its starting point. True after opening a page, or when
+     * the highlighted item itself goes away. False once someone moves or picks a tab: from then on the
+     * highlight stays where they left it, however late the games arrive.
+     */
+    var landing = true
+    /** The last choice was a tab on the rail. */
+    var tabbed = false
+    /** The highlight is on the side rail. */
+    val onRail get() = lastOnScreen?.rail == true
+    /** A page was opened on purpose, so the highlight should go into it. */
+    fun land() { landing = true; tabbed = false }
+    fun stay() { landing = false; tabbed = true }
+    internal fun gone(n: RingNode) { if (lastOnScreen === n && !n.rail) landing = true }
+
     internal var returnTo: RingNode? = null
     /** While Android hands the highlight to whatever comes first, which isn't anyone's choice. */
     var settling = false
-    internal fun highlighted(n: RingNode) { if (settling) return; if (panels.isNotEmpty()) lastInPanel = n else { lastOnScreen = n; if (!n.rail) lastInContent = n } }
+    internal fun highlighted(n: RingNode) { if (settling) return; if (panels.isNotEmpty()) lastInPanel = n else { lastOnScreen = n; if (!n.rail) { lastInContent = n; tabbed = false } } }
 
     /** The last highlighted item that isn't on the side rail, for coming back from the rail. */
     private var lastInContent: RingNode? = null
@@ -72,7 +89,11 @@ object Nav {
     fun enter(): FocusRequester {
         if (entering) return FocusRequester.Default
         entering = true
-        return try { if (lastInContent?.take() == true) FocusRequester.Cancel else FocusRequester.Default } finally { entering = false }
+        return try {
+            // Ask for the item here rather than handing it to Compose, which crashes the app if it's not on screen yet.
+            if (lastInContent?.take() == true || starts.asReversed().any { s -> runCatching { s.requestFocus() }.isSuccess }) FocusRequester.Cancel
+            else FocusRequester.Default
+        } finally { entering = false }
     }
 
     /** The current tab on the side rail, where pressing left from a list goes. */
@@ -108,6 +129,9 @@ fun SidePanel(onDismiss: () -> Unit, title: String, width: Dp = 560.dp, content:
         }
     }
 }
+
+/** Inside a side panel, as opposed to the screen behind it. */
+val LocalInPanel = compositionLocalOf { false }
 
 /** Draws whatever panels are open. Lives once, above the app's screens. */
 @Composable
@@ -153,13 +177,13 @@ private fun PanelFrame(focus: FocusRequester, title: String, width: Dp, onDismis
                 .clickable(remember { MutableInteractionSource() }, null, enabled = false) {}
                 .focusProperties { exit = { FocusRequester.Cancel } }
                 .focusRequester(focus).focusGroup(),
-        ) {
+        ) { CompositionLocalProvider(LocalInPanel provides true) {
             Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // Touch only: the controller uses B.
                 IconPlate(Icons.Filled.Close, "Close", onDismiss, Modifier.focusProperties { canFocus = false })
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 20.dp), content = content)
-        }
+        } }
     }
 }

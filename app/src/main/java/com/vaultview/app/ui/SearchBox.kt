@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
@@ -41,6 +42,10 @@ fun SearchBox(
     autoFocus: Boolean = false,
     startTyping: Boolean = false,
 ) {
+    if (com.vaultview.app.data.Settings.ownKeyboard) {
+        OwnSearchBox(query, onQueryChange, placeholder, onSubmit, onClear, modifier, autoFocus, startTyping)
+        return
+    }
     var editing by remember { mutableStateOf(startTyping) }
     var hadFocus by remember { mutableStateOf(false) }
     var focusedAt by remember { mutableStateOf(0L) }
@@ -97,5 +102,34 @@ fun SearchBox(
             )
             LaunchedEffect(Unit) { runCatching { field.requestFocus(); keyboard?.show() } }
         }
+    }
+}
+
+/** The search box for the app's own keyboard: it stays put and highlighted while you type. */
+@Composable
+private fun OwnSearchBox(
+    query: String, onQueryChange: (String) -> Unit, placeholder: String, onSubmit: () -> Unit, onClear: () -> Unit,
+    modifier: Modifier, autoFocus: Boolean, startTyping: Boolean,
+) {
+    var focusedAt by remember { mutableLongStateOf(0L) }
+    val (typing, open) = rememberTyping(placeholder, query, onQueryChange) { onSubmit() }
+    LaunchedEffect(Unit) { if (startTyping) open() }
+    Row(
+        modifier.fillMaxWidth().height(44.dp)
+            .then(if (autoFocus || startTyping) Modifier.initialFocus() else Modifier)
+            .onFocusChanged { if (it.isFocused) focusedAt = android.os.SystemClock.uptimeMillis() }
+            .focusRing().clip(Corner).background(PanelHi)
+            .then(if (typing) Modifier.border(2.dp, Accent, Corner) else Modifier)
+            // Only a deliberate press opens typing, not one that arrives as the highlight lands here.
+            .clickable { if (android.os.SystemClock.uptimeMillis() - focusedAt > 450) open() }
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(SearchLineIcon, null, Modifier.size(20.dp), tint = Muted)
+        Spacer(Modifier.width(10.dp))
+        if (typing) TypedText(query, placeholder, false, Modifier.weight(1f))
+        else Text(query.ifEmpty { placeholder }, color = if (query.isEmpty()) Muted else Ink, style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (query.isNotEmpty()) IconPlate(Icons.Filled.Close, "Clear", onClear)
     }
 }

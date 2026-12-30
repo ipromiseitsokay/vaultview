@@ -28,8 +28,10 @@ object Settings {
     var expIdle by mutableStateOf(false); private set
     var expVerify by mutableStateOf(false); private set
     var expCovers by mutableStateOf(false); private set
-    /** Show the button hints along the bottom while a controller is in use. */
+    /** Show the button hints along the bottom, with touch and controller alike. */
     var hints by mutableStateOf(true); private set
+    /** Type with the app's own keyboard instead of Android's. */
+    var ownKeyboard by mutableStateOf(true); private set
     /** SAF tree URI of the ES-DE folder. */
     var esdeUri by mutableStateOf<String?>(null); private set
 
@@ -47,6 +49,7 @@ object Settings {
         expList = prefs.getBoolean("expList", false); expIdle = prefs.getBoolean("expIdle", false)
         expVerify = prefs.getBoolean("expVerify", false); expCovers = prefs.getBoolean("expCovers", false)
         hints = prefs.getBoolean("hints", true)
+        ownKeyboard = prefs.getBoolean("ownKeyboard", true)
     }
 
     fun setFolder(context: Context, uri: Uri) {
@@ -72,6 +75,7 @@ object Settings {
     fun updateExpVerify(v: Boolean) { expVerify = v; prefs.edit().putBoolean("expVerify", v).apply() }
     fun updateExpCovers(v: Boolean) { expCovers = v; prefs.edit().putBoolean("expCovers", v).apply() }
     fun updateHints(v: Boolean) { hints = v; prefs.edit().putBoolean("hints", v).apply() }
+    fun updateOwnKeyboard(v: Boolean) { ownKeyboard = v; prefs.edit().putBoolean("ownKeyboard", v).apply() }
     fun updateFullscreen(v: Boolean) { fullscreen = v; prefs.edit().putBoolean("fullscreen", v).apply() }
     fun updateSecondScreen(v: Boolean) { secondScreen = v; prefs.edit().putBoolean("secondScreen", v).apply() }
     fun updateSystemFolders(v: Boolean) { systemFolders = v; prefs.edit().putBoolean("systemFolders", v).apply() }

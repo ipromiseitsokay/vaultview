@@ -52,6 +52,8 @@ internal class RingNode(var shape: Shape, var rail: Boolean) : Modifier.Node(), 
     /** Puts the highlight on this item, if it's still on screen. */
     fun take(): Boolean = isAttached && runCatching { requestFocus() }.getOrDefault(false)
 
+    override fun onDetach() { Nav.gone(this) }
+
     private var on = false
     override fun onFocusEvent(focusState: FocusState) {
         if (focusState.isFocused != on) { on = focusState.isFocused; if (on) Nav.highlighted(this); invalidateDraw() }
@@ -70,8 +72,11 @@ internal class RingNode(var shape: Shape, var rail: Boolean) : Modifier.Node(), 
 fun Modifier.initialFocus(delayMs: Long = 120): Modifier = composed {
     val fr = remember { FocusRequester() }
     androidx.compose.runtime.DisposableEffect(Unit) { Nav.starts += fr; onDispose { Nav.starts -= fr } }
+    val inPanel = LocalInPanel.current
     LaunchedEffect(Unit) {
-        if (Controls.usingController) { delay(delayMs); Nav.exactly { fr.requestFocus() } }
+        if (!Controls.usingController) return@LaunchedEffect
+        delay(delayMs)
+        if (inPanel || (Nav.landing && Nav.panels.isEmpty() && !Typing.open)) Nav.exactly { fr.requestFocus() }
     }
     this.focusRequester(fr)
 }

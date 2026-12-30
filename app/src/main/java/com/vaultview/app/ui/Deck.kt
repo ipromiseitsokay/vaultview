@@ -52,7 +52,10 @@ import com.vaultview.app.data.Settings
  * and browsing; the small touchscreen gets the buttons you'd otherwise reach for.
  *
  * It's a second Activity on the other display (Android 13 won't put a Presentation on a built-in
- * display). Its window never takes focus, so the controller and keyboard stay with the main screen.
+ * display). Its window has to be able to take focus: Android makes a screen the active one when it's
+ * touched or opened, and if nothing there accepts buttons, the next press waits five seconds and then
+ * "VaultView isn't responding" comes up. So it accepts them, passes every press to the main screen,
+ * and hands focus back.
  */
 
 /** A game the main screen is showing, and what its main button does. */
@@ -63,6 +66,8 @@ data class DeckLetters(val sections: List<String>, val current: String, val pick
 
 /** What the screens publish for the deck. Everything runs on the main thread. */
 object Deck {
+    /** The second screen is showing. */
+    var up by mutableStateOf(false)
     var ports by mutableStateOf(false)
     /** An open Library panel's game. */
     var sheet by mutableStateOf<DeckGame?>(null)
@@ -115,7 +120,7 @@ object DeckController {
         val a = owner
         val target = if (a == null || a.isFinishing || !Settings.secondScreen) null else secondDisplay(a)
         val up = deck
-        if (up != null && (target == null || up.displayIdNow() != target.displayId)) { deck = null; CrashLog.deckShowing = false; runCatching { up.finishAndRemoveTask() } }
+        if (up != null && (target == null || up.displayIdNow() != target.displayId)) { deck = null; Deck.up = false; CrashLog.deckShowing = false; runCatching { up.finishAndRemoveTask() } }
         if (a == null || target == null || deck != null) return
         // One launch at a time: the activity needs a moment before it reports in.
         val now = android.os.SystemClock.uptimeMillis()
@@ -142,14 +147,15 @@ object DeckController {
     private val settleLater = Runnable { settle() }
 
     /**
-     * Opening or touching the second screen can make Android treat it as the focused one, which would
-     * leave the controller talking to a window that ignores it. If nothing in the app has focus any
-     * more, bring the main screen's activity forward again (the same one, not a copy).
+     * Opening or touching the second screen can make Android treat it as the active one. Buttons still
+     * work then (it passes them on), but menus on the main screen wouldn't get them, so bring the main
+     * screen's activity forward again (the same one, not a copy). Never while a finger is down.
      */
     fun keepFocusOnMain() { main.removeCallbacks(refocus); main.postDelayed(refocus, 120); main.postDelayed(refocus, 600) }
     private val refocus = Runnable {
         val a = owner ?: return@Runnable
-        if (a.isFinishing || a.isDestroyed || anyFocus(a)) return@Runnable
+        if (a.isFinishing || a.isDestroyed || deck?.touching == true) return@Runnable
+        if (deck?.hasWindowFocus() != true && anyFocus(a)) return@Runnable
         val d = home(a)?.displayId ?: return@Runnable
         runCatching {
             a.startActivity(
@@ -168,17 +174,19 @@ object DeckController {
         // Not wanted any more, or a duplicate: close it straight away.
         if (owner == null || !Settings.secondScreen || (deck != null && deck !== a)) { a.finishAndRemoveTask(); return }
         deck = a
+        Deck.up = true
         CrashLog.deckShowing = true
         keepFocusOnMain()
     }
 
-    internal fun detached(a: DeckActivity) { if (deck === a) { deck = null; CrashLog.deckShowing = false } }
+    internal fun detached(a: DeckActivity) { if (deck === a) { deck = null; Deck.up = false; CrashLog.deckShowing = false } }
 }
 
 class DeckActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        // Typing happens in the main window; never bring a keyboard up for this one.
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         window.decorView.isSoundEffectsEnabled = false
         setContent { VaultTheme { CompositionLocalProvider(LocalContentColor provides Ink) { DeckScreen() } } }
         applyFullscreen()
@@ -191,9 +199,18 @@ class DeckActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); applyFullscreen() }
     override fun onDestroy() { DeckController.detached(this); super.onDestroy() }
 
+    var touching = false
+        private set
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) { applyFullscreen(); DeckController.keepFocusOnMain() }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         Controls.lastInput = android.os.SystemClock.uptimeMillis()
-        if (ev.actionMasked == MotionEvent.ACTION_UP) DeckController.keepFocusOnMain()
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) touching = true
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) { touching = false; DeckController.keepFocusOnMain() }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -220,7 +237,9 @@ private fun DeckScreen() {
         Box(Modifier.weight(1f).fillMaxWidth().padding(14.dp)) {
             val game = Deck.sheet ?: Deck.page
             val letters = Deck.letters
+            val typing = Typing.session
             when {
+                typing != null -> DeckKeyboard(typing)
                 game != null -> DeckGamePanel(game)
                 letters != null && Nav.panels.isEmpty() -> DeckLettersPanel(letters)
                 else -> DeckHome()

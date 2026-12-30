@@ -45,6 +45,12 @@ object Vimm {
         "ef12b5554b8c6e77d3ed8ad91fe1a53b", "cadbbfff1f3f45455fa5e9637e48c63b", // 256x187 box
         "ee3be2b3765df149153787c484f117f2", "37c8ccc761ed2154720d31fc91bae7a1", // 244x340 box
     )
+    /** A PNG over three times as wide as it's tall: vimm's "Image not found" text, never a box or a screen. */
+    internal fun isBanner(b: ByteArray): Boolean {
+        if (b.size < 24 || b[1] != 'P'.code.toByte() || b[2] != 'N'.code.toByte() || b[3] != 'G'.code.toByte()) return false
+        fun int(i: Int) = (0..3).fold(0) { a, k -> (a shl 8) or (b[i + k].toInt() and 0xFF) }
+        return int(20) > 0 && int(16) > int(20) * 3
+    }
     private val idRe = Regex("""/vault/(\d+)$""")
 
     fun init(context: Context) {
@@ -72,9 +78,9 @@ object Vimm {
                 val res = chain.proceed(chain.request())
                 if (res.isSuccessful && chain.request().url.encodedPath.endsWith("image.php")) {
                     // Real box art and screenshots are always tens of KB; every "not found" picture vimm
-                    // uses (there are several, in PNG and JPEG) is under 2 KB. Size catches new ones too.
+                    // uses (there are several, in PNG and JPEG) is under 4 KB. Size catches new ones too.
                     val head = res.peekBody(4096).byteString()
-                    if (head.size < 2048 || head.md5().hex() in missingImageHashes) {
+                    if (head.size < 4096 || head.md5().hex() in missingImageHashes || isBanner(head.toByteArray())) {
                         res.close()
                         return@addInterceptor res.newBuilder().code(404).message("No image")
                             .body("".toResponseBody(null)).build()

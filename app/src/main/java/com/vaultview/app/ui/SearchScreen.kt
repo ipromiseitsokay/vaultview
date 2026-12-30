@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.vaultview.app.data.Game
+import com.vaultview.app.data.Settings
 import com.vaultview.app.data.Systems
 import com.vaultview.app.data.Vimm
 
@@ -23,14 +24,14 @@ fun SearchScreen(onGame: (Game) -> Unit, onBack: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     // Results follow the typing: the whole catalog is on the device, so there's nothing to wait for.
-    LaunchedEffect(query) { if (query.isNotBlank()) { kotlinx.coroutines.delay(250); submitted = query.trim() } }
+    LaunchedEffect(query) { if (query.isNotBlank()) { kotlinx.coroutines.delay(250); submitted = query.trim() } else submitted = "" }
     val state by produceState<Load<List<Game>>?>(null, submitted, system, retry) {
         value = if (submitted.isBlank()) null else try { Load.Ok(Vimm.search(submitted, system)) } catch (e: Exception) { Load.Err(e.message ?: "Search failed") }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconPlate(BackIcon, "Back", onBack)
-            SearchBox(query, { query = it }, "Game title", { submitted = query.trim() }, { query = ""; submitted = "" }, Modifier.weight(1f), autoFocus = true)
+            SearchBox(query, { query = it }, "Game title", { submitted = query.trim() }, { query = ""; submitted = "" }, Modifier.weight(1f), autoFocus = true, startTyping = Settings.ownKeyboard && query.isEmpty())
             Box {
                 ToolButton(system?.let { Systems.byCode(it)?.name } ?: "All systems", { menu = true }, trailing = Icons.Filled.ArrowDropDown, height = 44.dp)
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

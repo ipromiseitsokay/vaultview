@@ -122,7 +122,7 @@ private fun ShelfTile(
 @Composable
 private fun SystemRow(sys: GameSystem, modifier: Modifier, onClick: () -> Unit) {
     val data = remember(sys.code, Catalog.built) { Catalog.systemNow(sys.code) }
-    val top = data?.top?.firstOrNull()
+    val top = data?.top?.let { l -> l.firstOrNull { !it.title.startsWith("[BIOS]") } ?: l.firstOrNull() }
     Row(
         modifier.fillMaxWidth().height(68.dp).focusRing().clip(Corner).background(Panel).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,

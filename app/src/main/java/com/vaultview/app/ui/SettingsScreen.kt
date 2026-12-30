@@ -93,7 +93,8 @@ private fun Page(page: String) {
         }
         "Screen and controls" -> {
             Toggle("Full screen", "Hides Android's bars. Swipe in from an edge to see them", Settings.fullscreen) { Settings.updateFullscreen(it); activity?.applyFullscreen() }
-            Toggle("Button hints", "Shows what the buttons do along the bottom while you use a controller", Settings.hints) { Settings.updateHints(it) }
+            Toggle("Controller hints", "What each button does, along the bottom. On keeps them there with touch too, off never shows them", Settings.hints) { Settings.updateHints(it) }
+            Toggle("VaultView keyboard", "The app's own keyboard, on the second screen if there is one. Off uses Android's", Settings.ownKeyboard) { Settings.updateOwnKeyboard(it) }
             val found = remember { DeckController.secondDisplay(context) != null }
             Toggle("Use the second screen", if (found) "Download button, letters and progress on the other screen" else "For the AYN Thor and similar. No second screen here right now", Settings.secondScreen) {
                 Settings.updateSecondScreen(it)

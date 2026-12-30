@@ -324,7 +324,7 @@ fun GameScreen(id: Int, title: String, system: String?, onBack: () -> Unit, onSh
     DisposableEffect(Unit) { Nav.starts += downloadFocus; onDispose { Nav.starts -= downloadFocus } }
     LaunchedEffect(phase::class, checkWaiting) {
         if ((phase !is Phase.Loading || checkWaiting) && Controls.usingController)
-            runCatching { kotlinx.coroutines.delay(150); Nav.exactly { downloadFocus.requestFocus() } }
+            runCatching { kotlinx.coroutines.delay(150); if (Nav.landing && Nav.panels.isEmpty()) Nav.exactly { downloadFocus.requestFocus() } }
     }
 
     if (askFolder) SidePanel({ askFolder = false; pending = null }, "Where should games go?") {
