@@ -69,14 +69,14 @@ internal class RingNode(var shape: Shape, var rail: Boolean) : Modifier.Node(), 
 }
 
 /** When someone is using buttons, put the highlight here as the screen opens. */
-fun Modifier.initialFocus(delayMs: Long = 120): Modifier = composed {
+fun Modifier.initialFocus(delayMs: Long = 120, whileTyping: Boolean = false): Modifier = composed {
     val fr = remember { FocusRequester() }
     androidx.compose.runtime.DisposableEffect(Unit) { Nav.starts += fr; onDispose { Nav.starts -= fr } }
     val inPanel = LocalInPanel.current
     LaunchedEffect(Unit) {
         if (!Controls.usingController) return@LaunchedEffect
         delay(delayMs)
-        if (inPanel || (Nav.landing && Nav.panels.isEmpty() && !Typing.open)) Nav.exactly { fr.requestFocus() }
+        if (inPanel || (Nav.landing && Nav.panels.isEmpty() && (whileTyping || !Typing.open))) Nav.exactly { fr.requestFocus() }
     }
     this.focusRequester(fr)
 }

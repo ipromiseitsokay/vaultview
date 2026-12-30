@@ -68,7 +68,7 @@ object Nav {
     /** The highlight is on the side rail. */
     val onRail get() = lastOnScreen?.rail == true
     /** A page was opened on purpose, so the highlight should go into it. */
-    fun land() { landing = true; tabbed = false }
+    fun land() { landing = true; tabbed = false; if (onRail) lastOnScreen = null }
     fun stay() { landing = false; tabbed = true }
     internal fun gone(n: RingNode) { if (lastOnScreen === n && !n.rail) landing = true }
 

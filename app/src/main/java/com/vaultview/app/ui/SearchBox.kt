@@ -116,7 +116,7 @@ private fun OwnSearchBox(
     LaunchedEffect(Unit) { if (startTyping) open() }
     Row(
         modifier.fillMaxWidth().height(44.dp)
-            .then(if (autoFocus || startTyping) Modifier.initialFocus() else Modifier)
+            .then(if (autoFocus || startTyping) Modifier.initialFocus(whileTyping = true) else Modifier)
             .onFocusChanged { if (it.isFocused) focusedAt = android.os.SystemClock.uptimeMillis() }
             .focusRing().clip(Corner).background(PanelHi)
             .then(if (typing) Modifier.border(2.dp, Accent, Corner) else Modifier)
